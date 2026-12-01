@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.2.0](https://github.com/FindMalek/lodesong/compare/v2.1.0...v2.2.0) (2026-12-01)
+
+
+### Features
+
+* **api:** allow framing the demo ([#748](https://github.com/FindMalek/lodesong/issues/748)) ([cef8935](https://github.com/FindMalek/lodesong/commit/cef89353dc7bc968475607c7ae9d990c64f31253))
+
+
+### Bug Fixes
+
+* **demo:** bake account into image ([c1a2479](https://github.com/FindMalek/lodesong/commit/c1a24791f949024c5a95867f9630ea47aefac51e))
+
 ## [2.1.0](https://github.com/FindMalek/lodesong/compare/v2.0.0...v2.1.0) (2026-11-27)
 
 
