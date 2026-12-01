@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // PR previews on Dokploy through its API (docs/previews.md): one app per PR plus one shared demo Navidrome.
-import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 const MODE = process.argv[2];
 const COMMENT_MARKER = "<!-- lodesong-preview -->";
@@ -259,45 +258,6 @@ async function commentFailed() {
   await upsertComment(previewRows(requireEnv("PR_NUMBER"), "failed"));
 }
 
-// Navidrome imports playlists only once an admin exists, and the first scan ran before the demo account did: scan again.
-async function rescan(host) {
-  const salt = randomBytes(8).toString("hex");
-  const token = createHash("md5")
-    .update(DEMO_PASSWORD + salt)
-    .digest("hex");
-  const query = new URLSearchParams({ u: DEMO_USER, t: token, s: salt, v: "1.16.1", c: "lodesong-deploy", f: "json" });
-  const res = await fetch(`https://${host}/rest/startScan?${query}`).catch(() => null);
-  console.info(`demo rescan: ${res?.status ?? "unreachable"}`);
-}
-
-// No volume: a redeploy starts empty, and until the swarm swaps containers the host still reaches the old one (403 "admin exists").
-function swarmSettled(serviceName) {
-  try {
-    const state = execFileSync(
-      "docker",
-      ["service", "inspect", serviceName, "--format", "{{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}"],
-      {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    ).trim();
-    return state === "" || state === "completed";
-  } catch {
-    return true;
-  }
-}
-
-async function demoAccountWorks(host) {
-  const salt = randomBytes(8).toString("hex");
-  const token = createHash("md5")
-    .update(DEMO_PASSWORD + salt)
-    .digest("hex");
-  const query = new URLSearchParams({ u: DEMO_USER, t: token, s: salt, v: "1.16.1", c: "lodesong-deploy", f: "json" });
-  const res = await fetch(`https://${host}/rest/ping?${query}`).catch(() => null);
-  const body = await res?.json().catch(() => null);
-  return body?.["subsonic-response"]?.status === "ok";
-}
-
 async function libraryUp(name, host) {
   const environment = await ensureEnvironment();
   const app = await deployApp(environment, {
@@ -307,30 +267,8 @@ async function libraryUp(name, host) {
     port: 4533,
     env: {},
   });
-  const row = { ...app, status: "building" };
-  if (!(await waitForApp(row, async () => {}))) throw new Error("the demo Navidrome didn't come up");
-  const { appName } = app;
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    if (swarmSettled(appName)) {
-      const res = await fetch(`https://${host}/auth/createAdmin`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ username: DEMO_USER, password: DEMO_PASSWORD }),
-      }).catch(() => null);
-      if (res && res.status < 300) {
-        console.info(`demo account: ${res.status}`);
-        await rescan(host);
-        return app;
-      }
-      if (res?.status === 403 && (await demoAccountWorks(host))) {
-        console.info("demo account: already there, and it signs in");
-        await rescan(host);
-        return app;
-      }
-    }
-    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-  }
-  throw new Error("couldn't create a demo account that signs in on the demo Navidrome");
+  if (!(await waitForApp({ ...app, status: "building" }, async () => {}))) throw new Error("the demo Navidrome didn't come up");
+  return app;
 }
 
 async function demoUp() {

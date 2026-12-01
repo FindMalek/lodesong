@@ -53,9 +53,10 @@ beforeAll(() => {
 
 afterAll(() => server.stop(true));
 
-async function run(mode: string): Promise<number> {
+async function run(mode: string, extra: Record<string, string> = {}): Promise<number> {
   const proc = Bun.spawn(["node", "scripts/deploy/dokploy.mjs", mode], {
     env: {
+      ...extra,
       PATH: process.env.PATH ?? "",
       DOKPLOY_URL: `http://localhost:${server.port}`,
       DOKPLOY_API_KEY: "k",
@@ -103,4 +104,10 @@ test("closing the PR deletes the app and marks the comment deleted", async () =>
   expect(await run("preview-down")).toBe(0);
   expect(applications.some((a) => a.name === "lodesong-pr-7" || a.name === "keep-web-pr-7")).toBe(false);
   expect(comments[0]?.body).toContain("🗑 Deleted");
+});
+
+test("the demo navidrome deploys without reaching its tailnet-only host", async () => {
+  expect(await run("demo-up", { DEMO_HOST: "demo.preview.invalid" })).toBe(0);
+  const provider = calls.findLast((c) => c.path === "/api/application.saveDockerProvider");
+  expect((provider?.body as { dockerImage: string } | undefined)?.dockerImage).toBe("ghcr.io/findmalek/lodesong-demo:latest");
 });

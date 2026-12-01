@@ -17,3 +17,5 @@ ENV ND_MUSICFOLDER=/music \
     ND_ENABLESHARING=false \
     ND_ENABLEEXTERNALSERVICES=false \
     ND_LOGLEVEL=warn
+COPY infra/demo/bake.sh /tmp/bake.sh
+RUN sh /tmp/bake.sh && rm /tmp/bake.sh

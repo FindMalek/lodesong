@@ -38,7 +38,7 @@ jobs:
           cache-from: type=gha,scope=demo
           cache-to: type=gha,scope=demo,mode=max
 
-  # On the-keep: the demo host is tailnet-only, and creating its account needs to reach it.
+  # The image already has the demo account (infra/demo/bake.sh): nothing here reaches the tailnet-only host.
   deploy:
     needs: demo
     runs-on: ubuntu-latest

@@ -39,8 +39,9 @@ Previews stay off until the repo variable `DEPLOY_ENABLED` is `true`.
 | secret | `GHCR_READ_TOKEN` | optional classic PAT with `read:packages`, so Dokploy can keep pulling images after the job ends |
 
 Then run the **Demo** workflow once (Actions → Demo → Run workflow). It builds `ghcr.io/findmalek/lodesong-demo`,
-deploys it as `lodesong-demo` at `demo.<PREVIEW_DOMAIN>` and creates the `demo` account. It runs again on its own
-whenever the generator changes.
+deploys it as `lodesong-demo` at `demo.<PREVIEW_DOMAIN>`. The `demo` account and the first scan are baked into the
+image (`infra/demo/bake.sh`), so every deploy starts with them and no runner has to reach the tailnet-only host. It runs
+again on its own whenever the generator changes.
 
 Pull requests from forks get no preview: they have no access to the secrets.
 
