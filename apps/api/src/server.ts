@@ -122,6 +122,7 @@ const api = createApi({
   trustProxy: config.trustProxy,
   publicDemo: config.publicDemo,
   demoAccount: config.demoAccount,
+  framed: config.frameAncestors.length > 0,
   updates: new UpdateCheck(config.updateCheck),
   backfills,
   lrc,

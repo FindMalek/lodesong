@@ -90,6 +90,18 @@ test("the demo signs a visitor in without a password, and only when it is a publ
   }
 });
 
+test("a framed demo's cookie survives a cross-site iframe over https; otherwise it stays Lax", async () => {
+  const https = { "x-forwarded-proto": "https" };
+  const attributes = async (api: Api, headers: Record<string, string> = {}) =>
+    (await enter(api, headers)).headers.get("set-cookie")?.split("; ").slice(1).sort();
+  expect(await attributes(apiWith(true, DEMO, { framed: true }), https)).toEqual(
+    ["HttpOnly", "Max-Age=60", "Partitioned", "Path=/", "SameSite=None", "Secure"].sort(),
+  );
+  expect(await attributes(apiWith(true, DEMO), https)).toEqual(["HttpOnly", "Max-Age=60", "Path=/", "SameSite=Lax", "Secure"].sort());
+  // SameSite=None without Secure is refused by browsers, so plain http keeps Lax.
+  expect(await attributes(apiWith(true, DEMO, { framed: true }))).toEqual(["HttpOnly", "Max-Age=60", "Path=/", "SameSite=Lax"].sort());
+});
+
 test("wrong passwords can't lock the demo's visitors out", async () => {
   const demo = apiWith(true, DEMO);
   for (let i = 0; i < 6; i++) {

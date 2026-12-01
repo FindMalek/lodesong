@@ -71,3 +71,33 @@ test("only a public demo with its own account signs visitors in; the index accou
   expect(readConfig({ DEMO_USER: "demo", DEMO_PASSWORD: "pw" }).errors.map((error) => error.split(" ")[0])).toEqual(["DEMO_USER"]);
   expect(readConfig({ PUBLIC_DEMO: "on", DEMO_USER: "demo" }).errors.map((error) => error.split(" ")[0])).toEqual(["DEMO_USER"]);
 });
+
+test("FRAME_ANCESTORS takes https origins for the public demo only, and names each bad entry", () => {
+  expect(readConfig({}).config.frameAncestors).toEqual([]);
+  const list = "https://www.example.com  https://*.preview.example.com\thttp://localhost:3107 HTTPS://Example.com:8443";
+  const ok = readConfig({ PUBLIC_DEMO: "on", FRAME_ANCESTORS: list });
+  expect(ok.errors).toEqual([]);
+  expect(ok.config.frameAncestors).toEqual([
+    "https://www.example.com",
+    "https://*.preview.example.com",
+    "http://localhost:3107",
+    "https://example.com:8443",
+  ]);
+
+  const bad = [
+    "*",
+    "'self'",
+    "https:",
+    "http://example.com",
+    "https://*.com",
+    "https://example.com/",
+    "https://x.example:99999",
+    "http://*.localhost",
+  ];
+  const { errors } = readConfig({ PUBLIC_DEMO: "on", FRAME_ANCESTORS: `https://ok.example ${bad.join(" ")}` });
+  expect(errors).toEqual(bad.map((entry) => expect.stringContaining(`FRAME_ANCESTORS: "${entry}"`)));
+
+  expect(readConfig({ FRAME_ANCESTORS: "https://www.example.com" }).errors).toEqual([
+    "FRAME_ANCESTORS needs PUBLIC_DEMO=on: it lets other sites show the player",
+  ]);
+});

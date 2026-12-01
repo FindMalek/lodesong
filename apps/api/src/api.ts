@@ -145,8 +145,11 @@ function secure(request: Request): boolean {
   return new URL(request.url).protocol === "https:" || request.headers.get("x-forwarded-proto") === "https";
 }
 
-function sessionCookie(request: Request, value: string, maxAgeSeconds: number): string {
-  return `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure(request) ? "; Secure" : ""}`;
+// A demo framed by other sites (`FRAME_ANCESTORS`) needs SameSite=None or the iframe drops it; the header still stops CSRF.
+function sessionCookie(request: Request, value: string, maxAgeSeconds: number, framed: boolean): string {
+  const thirdParty = framed && secure(request);
+  const base = `${COOKIE}=${value}; Path=/; HttpOnly; SameSite=${thirdParty ? "None" : "Lax"}; Max-Age=${maxAgeSeconds}`;
+  return `${base}${secure(request) ? "; Secure" : ""}${thirdParty ? "; Partitioned" : ""}`;
 }
 
 function tokenFor(password: string): { token: string; salt: string } {
@@ -172,6 +175,7 @@ export interface ApiOptions {
   publicDemo?: boolean;
   /** The account a public demo signs every visitor in as; its password stays on the server. */
   demoAccount?: { user: string; password: string } | null;
+  framed?: boolean;
   demoSessions?: number;
   updates?: UpdateCheck;
   backfills?: Map<string, { restart(): void }>;
@@ -228,6 +232,7 @@ export function createApi({
   trustProxy,
   publicDemo = false,
   demoAccount = null,
+  framed = false,
   demoSessions = 500,
   updates = new UpdateCheck(false),
   backfills = new Map(),
@@ -392,7 +397,7 @@ export function createApi({
       agent: request.headers.get("user-agent") ?? "",
       admin: !publicDemo && Boolean(profile?.user?.adminRole),
     });
-    return json({ user, server: upstream.id }, 200, { "set-cookie": sessionCookie(request, cookie, idleSeconds) });
+    return json({ user, server: upstream.id }, 200, { "set-cookie": sessionCookie(request, cookie, idleSeconds, framed) });
   }
 
   const demoRate = new RateLimit(DEMO_SIGN_INS, 60_000);
@@ -413,7 +418,7 @@ export function createApi({
     const signedOut = sessions.get(cookie);
     if (signedOut) devices?.dropSession(signedOut.id);
     if (cookie) sessions.delete(cookie);
-    return json({ ok: true }, 200, { "set-cookie": sessionCookie(request, "", 0) });
+    return json({ ok: true }, 200, { "set-cookie": sessionCookie(request, "", 0, framed) });
   }
 
   function current(request: Request): Response {
