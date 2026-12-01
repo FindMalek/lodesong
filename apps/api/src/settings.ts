@@ -165,6 +165,12 @@ const SETTINGS = [
   },
   { name: "DEMO_PASSWORD", fallback: "", description: "Password for `DEMO_USER`. It stays on the server." },
   {
+    name: "FRAME_ANCESTORS",
+    fallback: "",
+    description:
+      "Public demo only (needs `PUBLIC_DEMO=on`): the sites allowed to show the player in an iframe, as origins separated by spaces (`https://example.com https://*.example.com`). Each is `https://host[:port]`, `https://*.host` for its subdomains, or `http://localhost[:port]` / `http://127.0.0.1[:port]` for local testing. Set, the page sends `frame-ancestors` with this list instead of `X-Frame-Options: DENY`, and on HTTPS the session cookie becomes `SameSite=None; Partitioned` so the demo can sign in inside the iframe. Empty: no site may frame the player.",
+  },
+  {
     name: "REDIS_URL",
     fallback: "",
     description:
@@ -227,6 +233,8 @@ export interface Config {
   publicDemo: boolean;
   /** Set only on a public demo that signs everyone in: `PUBLIC_DEMO=on` plus its own `DEMO_USER`. Never the index account. */
   demoAccount: { user: string; password: string } | null;
+  /** Origins that may frame the public demo; empty: nobody may. */
+  frameAncestors: string[];
   redisUrl?: string;
   trustProxy: boolean;
   publicUrl: string | null;
@@ -236,6 +244,17 @@ export interface Config {
 
 const fallback = (name: (typeof SETTINGS)[number]["name"]) => SETTINGS.find((setting) => setting.name === name)?.fallback ?? "";
 const isUrl = (value: string) => /^https?:\/\/[^\s/]+/.test(value);
+
+/** A CSP `frame-ancestors` source this server accepts: an https origin (`*.` for its subdomains), or plain http on loopback. */
+function isFrameAncestor(value: string): boolean {
+  const match = /^(https?):\/\/(\*\.)?([a-z\d-]+(?:\.[a-z\d-]+)*)(?::(\d{1,5}))?$/.exec(value);
+  if (!match) return false;
+  const [, scheme, wildcard, host = "", port] = match;
+  if (port && Number(port) > 65_535) return false;
+  if (scheme === "http") return !wildcard && (host === "localhost" || host === "127.0.0.1");
+  // `https://*.com` would let every .com site in.
+  return !wildcard || host.includes(".");
+}
 
 export function readConfig(env: Env): { config: Config; errors: string[] } {
   const errors: string[] = [];
@@ -309,6 +328,10 @@ export function readConfig(env: Env): { config: Config; errors: string[] } {
   if (!!demoUser !== !!demoPassword) errors.push("DEMO_USER and DEMO_PASSWORD go together: set both or neither");
   const publicDemo = flag("PUBLIC_DEMO", ["on"], ["off"]);
   if (demoUser && !publicDemo) errors.push("DEMO_USER needs PUBLIC_DEMO=on: it signs every visitor in");
+  const frameAncestors = get("FRAME_ANCESTORS").toLowerCase().split(/\s+/).filter(Boolean);
+  for (const entry of frameAncestors.filter((entry) => !isFrameAncestor(entry)))
+    errors.push(`FRAME_ANCESTORS: "${entry}" isn't https://host[:port], https://*.host or http://localhost[:port]`);
+  if (frameAncestors.length && !publicDemo) errors.push("FRAME_ANCESTORS needs PUBLIC_DEMO=on: it lets other sites show the player");
 
   const logLevel = get("O2_LOG_LEVEL").toLowerCase();
   if (logLevel !== "info" && logLevel !== "warn" && logLevel !== "error")
@@ -338,6 +361,7 @@ export function readConfig(env: Env): { config: Config; errors: string[] } {
     demoSeed,
     publicDemo,
     demoAccount: publicDemo && demoUser && demoPassword ? { user: demoUser, password: demoPassword } : null,
+    frameAncestors,
     redisUrl: get("REDIS_URL") || undefined,
     publicUrl: origin,
     purgeShares: flag("SHARE_PURGE", ["on"], ["off"]),

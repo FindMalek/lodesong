@@ -34,6 +34,7 @@ jobs:
           DEMO_HOST: demo.${{ vars.PREVIEW_DOMAIN }}
           PUBLIC_DEMO_HOST: ${{ vars.PUBLIC_DEMO_HOST }}
           PUBLIC_DEMO_LIBRARY_HOST: public-demo.${{ vars.PREVIEW_DOMAIN }}
+          PUBLIC_DEMO_FRAME_ANCESTORS: ${{ vars.PUBLIC_DEMO_FRAME_ANCESTORS }}
         run: node scripts/deploy/dokploy.mjs public-demo-up
       - name: Wait until the public demo answers
         env:

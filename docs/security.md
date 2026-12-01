@@ -12,7 +12,9 @@ talks to Navidrome, and the browser never sees a credential.
    - the session key is a random 256-bit value; only its SHA-256 is stored
    - the Subsonic token and salt are encrypted with AES-256-GCM, keyed from `SESSION_SECRET` (or a random secret
      generated once in `$DATA_DIR/session.secret`)
-4. The browser gets an `HttpOnly; SameSite=Lax` cookie (plus `Secure` behind HTTPS). JavaScript can't read it.
+4. The browser gets an `HttpOnly; SameSite=Lax` cookie (plus `Secure` behind HTTPS). JavaScript can't read it. A
+   public demo that other sites may frame (`FRAME_ANCESTORS`) sends `SameSite=None; Secure; Partitioned` instead, so
+   the cookie works inside their iframe and only there; the custom header still stops CSRF.
 5. Every `/rest/*` call goes through the server's proxy, which adds the session's credentials upstream.
 
 A public demo (`PUBLIC_DEMO=on` with its own `DEMO_USER`, see [public demo](public-demo.md)) is the one exception to
@@ -45,7 +47,10 @@ the user menu (sessions). Rotating `SESSION_SECRET` signs everyone out.
   script, allowed by its SHA-256 (`bun scripts/csp.ts` prints it; a unit test fails if it drifts). Styles allow inline
   because components position popovers with `style` attributes.
 - The production server also sends the CSP as a header, with `frame-ancestors 'none'` and `X-Frame-Options: DENY`
-  (no clickjacking), plus `Permissions-Policy` (camera, geolocation, payment and usb off; only microphone on).
+  (no clickjacking), plus `Permissions-Policy` (camera, geolocation, payment and usb off; only microphone on). The one
+  exception is a public demo with `FRAME_ANCESTORS` set ([public demo](public-demo.md#embedding-it-in-another-site)):
+  it sends `frame-ancestors` with that list and no `X-Frame-Options`. The server refuses to start with it on anything
+  but `PUBLIC_DEMO=on`.
 - Violations are reported to `POST /api/csp-report` (header `report-uri` and `Reporting-Endpoints`). The server logs
   one line per violation (`csp violation: <directive> blocked <uri> on <page>`), capped at 30 a minute and 8 KB a
   report. Production should log none; the dev bundler's inline script is expected to trip it in dev only.
@@ -119,7 +124,7 @@ library is private, so what a crawler sees depends on who asks:
 | CSRF from another site | `SameSite=Lax` cookie + required custom header on every state-changing call |
 | password guessing | per-IP and per-user exponential backoff |
 | using the server to reach other hosts | upstream fixed by config, endpoint allowlist |
-| clickjacking | `frame-ancestors 'none'` + `X-Frame-Options: DENY` |
+| clickjacking | `frame-ancestors 'none'` + `X-Frame-Options: DENY` (a public demo can list sites allowed to frame it) |
 | a malicious upload (path traversal, executables) | extension allowlist (audio, images, `.lrc`), no `..` or hidden path parts, never overwrites, written only under `UPLOAD_DIR` (off unless set), admins only |
 | a guessed listen-together code | random code, joining needs a signed-in session on the same server and a same-origin WebSocket (no CSRF header on sockets) |
 | a leaked terminal or API token | the terminal token is limited to now-playing, tokens expire when idle and can be revoked in the sessions list |

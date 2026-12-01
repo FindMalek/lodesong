@@ -34,6 +34,28 @@ server; DNS is a CNAME to `home.findmalek.engineer`. The site's "try the live de
 - **Network:** the Navidrome stays tailnet-only; only the player host is public. The player is the only thing that talks
   to it, over Dokploy's internal network.
 
+## Embedding it in another site
+
+The demo can be shown in an iframe (the portfolio's lodesong case study does), on the public demo only: `FRAME_ANCESTORS`
+refuses to start without `PUBLIC_DEMO=on`, so a real server can't be framed by mistake.
+
+- `FRAME_ANCESTORS` lists the sites that may frame it, separated by spaces: `https://host[:port]`, `https://*.host` for
+  its subdomains, or `http://localhost[:port]` / `http://127.0.0.1[:port]` for trying it locally. Anything else stops
+  the server at boot. Set, the page sends `frame-ancestors <list>` and no `X-Frame-Options`; unset, nobody may frame it.
+- Inside a third-party iframe browsers drop `SameSite=Lax` cookies, and the demo would show "the demo can't keep you
+  signed in". With `FRAME_ANCESTORS` set (and HTTPS) the session cookie is `SameSite=None; Secure; Partitioned`, so a
+  visitor framed by the portfolio gets their own session that the portfolio's partition keeps and nobody else's does.
+  CSRF is still stopped by the custom header (no CORS is allowed, so other sites can't send it).
+- A browser that blocks third-party cookies outright, partitioned or not (Safari by default), still refuses it and the
+  demo shows the same "allow cookies" message: keep an "open the demo" link next to the iframe.
+- Storage is partitioned per embedding site (localStorage, the service worker, its caches): an embedded visitor starts
+  fresh and doesn't share offline songs or settings with a visit to the demo itself. That is fine for a demo.
+- Playing after a click in the iframe needs nothing. Give it `allow="autoplay; clipboard-write"` so playback can
+  resume without a click and the copy buttons work. The mini player (Document Picture-in-Picture) only opens from a
+  top-level page, so it won't open inside the iframe.
+- The nightly reset rewrites the app's environment, so set it as the repo variable `PUBLIC_DEMO_FRAME_ANCESTORS`
+  (passed through by the **Public demo** workflow), not only on the Dokploy app.
+
 ## What is left
 
 These need the owner's server, DNS or repo settings, so they are not done in code:

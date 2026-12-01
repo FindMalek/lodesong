@@ -361,6 +361,7 @@ async function publicDemoUp() {
       PUBLIC_DEMO: "on",
       DEMO_USER,
       DEMO_PASSWORD,
+      FRAME_ANCESTORS: process.env.PUBLIC_DEMO_FRAME_ANCESTORS || undefined,
     },
   });
   if (!(await waitForApp({ ...player, status: "deploying" }, async () => {}))) throw new Error("the public demo didn't come up");

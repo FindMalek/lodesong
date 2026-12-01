@@ -1,18 +1,12 @@
 import type { Asset } from "./asset";
 import { ASSETS } from "./assets.generated";
+import { config } from "./config";
+import { pageSecurityHeaders } from "./page-headers";
 
 /*
  * Production: the prebuilt app, embedded in the executable. Hashed assets are immutable; brotli or gzip versions were
  * compressed at build time and are picked by Accept-Encoding. index.html is never cached, so a deploy shows at once.
  */
-const PAGE_HEADERS = {
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-  "x-frame-options": "DENY",
-  "reporting-endpoints": 'csp="/api/csp-report"',
-  "permissions-policy": "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)",
-};
-
 function encoded(request: Request, asset: Asset): { file: string; encoding?: string } {
   const accepted = request.headers.get("accept-encoding") ?? "";
   if (asset.br && /\bbr\b/.test(accepted)) return { file: asset.br, encoding: "br" };
@@ -29,14 +23,10 @@ function serve(request: Request, asset: Asset, headers: Record<string, string>):
 
 const page = ASSETS["/index.html"];
 const html = page ? await Bun.file(page.path).text() : "";
-// The page's CSP lives in a <meta> (so dev has it too); as a header it can also forbid framing.
 const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1];
 const etag = `"${Bun.hash(html).toString(36)}"`;
 
-const pageHeaders = {
-  ...PAGE_HEADERS,
-  ...(csp ? { "content-security-policy": `${csp}; frame-ancestors 'none'; report-uri /api/csp-report; report-to csp` } : {}),
-};
+const pageHeaders = pageSecurityHeaders(csp, config.frameAncestors);
 
 function index(request: Request): Response {
   if (!page) return new Response("app not built", { status: 500 });
