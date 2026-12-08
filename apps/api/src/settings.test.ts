@@ -101,3 +101,13 @@ test("FRAME_ANCESTORS takes https origins for the public demo only, and names ea
     "FRAME_ANCESTORS needs PUBLIC_DEMO=on: it lets other sites show the player",
   ]);
 });
+
+test("Umami needs both its address and website id", () => {
+  expect(readConfig({ UMAMI_URL: "https://umami.example.com/", UMAMI_WEBSITE_ID: "abc-123" }).config.umami).toEqual({
+    url: "https://umami.example.com",
+    websiteId: "abc-123",
+  });
+  expect(readConfig({ UMAMI_URL: "https://umami.example.com" }).errors).toEqual([
+    "UMAMI_URL and UMAMI_WEBSITE_ID go together: set both or neither",
+  ]);
+});

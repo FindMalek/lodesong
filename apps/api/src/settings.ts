@@ -90,6 +90,13 @@ const SETTINGS = [
   { name: "O2_USER", fallback: "", description: "OpenObserve user (basic auth). Needed with `O2_URL`." },
   { name: "O2_PASSWORD", fallback: "", description: "OpenObserve password or ingest token. Needed with `O2_URL`." },
   {
+    name: "UMAMI_URL",
+    fallback: "",
+    description:
+      "Your Umami address: the player page loads its `script.js` and counts page views there (no cookies, query strings and hashes left out). Needs `UMAMI_WEBSITE_ID`. Empty: no analytics.",
+  },
+  { name: "UMAMI_WEBSITE_ID", fallback: "", description: "The Umami website id. Needed with `UMAMI_URL`." },
+  {
     name: "MUSICBRAINZ_URL",
     fallback: "https://musicbrainz.org",
     description:
@@ -240,6 +247,7 @@ export interface Config {
   publicUrl: string | null;
   purgeShares: boolean;
   updateCheck: boolean;
+  umami: { url: string; websiteId: string } | null;
 }
 
 const fallback = (name: (typeof SETTINGS)[number]["name"]) => SETTINGS.find((setting) => setting.name === name)?.fallback ?? "";
@@ -333,6 +341,13 @@ export function readConfig(env: Env): { config: Config; errors: string[] } {
     errors.push(`FRAME_ANCESTORS: "${entry}" isn't https://host[:port], https://*.host or http://localhost[:port]`);
   if (frameAncestors.length && !publicDemo) errors.push("FRAME_ANCESTORS needs PUBLIC_DEMO=on: it lets other sites show the player");
 
+  const umamiUrl = get("UMAMI_URL").replace(/\/+$/, "");
+  const umamiWebsiteId = get("UMAMI_WEBSITE_ID");
+  if (!!umamiUrl !== !!umamiWebsiteId) errors.push("UMAMI_URL and UMAMI_WEBSITE_ID go together: set both or neither");
+  if (umamiUrl && !/^https?:\/\/[^\s"'<>]+$/.test(umamiUrl)) errors.push(`UMAMI_URL must be http(s)://host or empty, got "${umamiUrl}"`);
+  if (umamiWebsiteId && !/^[\w-]+$/.test(umamiWebsiteId))
+    errors.push(`UMAMI_WEBSITE_ID must be an Umami website id, got "${umamiWebsiteId}"`);
+
   const logLevel = get("O2_LOG_LEVEL").toLowerCase();
   if (logLevel !== "info" && logLevel !== "warn" && logLevel !== "error")
     errors.push(`O2_LOG_LEVEL must be one of info, warn, error, got "${get("O2_LOG_LEVEL")}"`);
@@ -367,6 +382,7 @@ export function readConfig(env: Env): { config: Config; errors: string[] } {
     purgeShares: flag("SHARE_PURGE", ["on"], ["off"]),
     trustProxy: flag("TRUST_PROXY", ["1", "true", "yes", "on"], ["0", "false", "no", "off", ""]),
     updateCheck: flag("UPDATE_CHECK", ["on"], ["off"]),
+    umami: umamiUrl && umamiWebsiteId ? { url: umamiUrl, websiteId: umamiWebsiteId } : null,
     diagnostics: {
       on: flag("DIAGNOSTICS", ["on"], ["off"]),
       dsn: get("GLITCHTIP_DSN"),
