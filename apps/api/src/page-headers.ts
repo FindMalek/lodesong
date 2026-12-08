@@ -21,3 +21,16 @@ export function pageSecurityHeaders(csp: string | undefined, frameAncestors: rea
       : {}),
   };
 }
+
+/** The page with Umami's script, and its origin allowed in the CSP for the script and its page view requests. */
+export function withAnalytics(html: string, umami: { url: string; websiteId: string } | null): string {
+  if (!umami) return html;
+  const origin = new URL(umami.url).origin;
+  const script = `<script defer src="${umami.url}/script.js" data-website-id="${umami.websiteId}" data-do-not-track="true" data-exclude-search="true" data-exclude-hash="true"></script>`;
+  return html
+    .replace(
+      /(http-equiv="Content-Security-Policy"\s+content="[^"]*)"/,
+      (_, csp: string) => `${csp.replace(/\b(script-src|connect-src)\b([^;]*)/g, `$1$2 ${origin}`)}"`,
+    )
+    .replace("</head>", () => `  ${script}\n  </head>`);
+}

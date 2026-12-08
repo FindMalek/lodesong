@@ -27,6 +27,8 @@ boot with a message naming the variable.
 | `O2_STREAM` | `lodesong` | The OpenObserve stream the logs go to. |
 | `O2_USER` | — | OpenObserve user (basic auth). Needed with `O2_URL`. |
 | `O2_PASSWORD` | — | OpenObserve password or ingest token. Needed with `O2_URL`. |
+| `UMAMI_URL` | — | Your Umami address: the player page loads its `script.js` and counts page views there (no cookies, query strings and hashes left out). Needs `UMAMI_WEBSITE_ID`. Empty: no analytics. |
+| `UMAMI_WEBSITE_ID` | — | The Umami website id. Needed with `UMAMI_URL`. |
 | `MUSICBRAINZ_URL` | `https://musicbrainz.org` | Where new releases by the artists you follow are looked up, once a week (artist names only, one request a second). Empty turns the new releases row off. |
 | `RELEASES_AUTO_GET` | `off` | `on`: with Lyterion set up, new releases by followed artists are handed to it on their own (at most ten a week). `off`: they are only listed, and **get it** on a release hands that one over. |
 | `GROQ_API_KEY` | — | Turns on playlists from a prompt ("rainy sunday, slow, warm"): Groq picks artists from your library and the player builds the list from songs you own. Also fills missing or garbled tags of uploads for review (needs `UPLOAD_DIR`). Kept server-side. Empty: off. |

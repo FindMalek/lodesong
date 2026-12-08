@@ -4,6 +4,7 @@ import "./globals.css";
 import { RootProvider } from "fumadocs-ui/provider/next";
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { Analytics } from "@/components/analytics";
 import { SITE_URL } from "@/lib/site";
 
 const DESCRIPTION =
@@ -46,6 +47,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body className="flex min-h-screen flex-col">
         {/* Docs search and layout; the theme stays ours (the script above follows the system). */}
         <RootProvider theme={{ enabled: false }}>{children}</RootProvider>
+        <Analytics />
       </body>
     </html>
   );

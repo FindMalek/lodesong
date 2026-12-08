@@ -15,6 +15,7 @@
     "@fontsource-variable/jetbrains-mono": "5.3.0",
     "@lodesong/shared": "workspace:*",
     "@lodesong/ui": "workspace:*",
+    "@sentry/browser": "11.9.0",
     "fumadocs-core": "16.17.1",
     "fumadocs-mdx": "15.4.7",
     "fumadocs-ui": "16.17.1",

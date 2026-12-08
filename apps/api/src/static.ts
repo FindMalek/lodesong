@@ -1,7 +1,7 @@
 import type { Asset } from "./asset";
 import { ASSETS } from "./assets.generated";
 import { config } from "./config";
-import { pageSecurityHeaders } from "./page-headers";
+import { pageSecurityHeaders, withAnalytics } from "./page-headers";
 
 /*
  * Production: the prebuilt app, embedded in the executable. Hashed assets are immutable; brotli or gzip versions were
@@ -22,7 +22,8 @@ function serve(request: Request, asset: Asset, headers: Record<string, string>):
 }
 
 const page = ASSETS["/index.html"];
-const html = page ? await Bun.file(page.path).text() : "";
+const built = page ? await Bun.file(page.path).text() : "";
+const html = withAnalytics(built, config.umami);
 const csp = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(html)?.[1];
 const etag = `"${Bun.hash(html).toString(36)}"`;
 
@@ -31,7 +32,10 @@ const pageHeaders = pageSecurityHeaders(csp, config.frameAncestors);
 function index(request: Request): Response {
   if (!page) return new Response("app not built", { status: 500 });
   if (request.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers: { etag } });
-  return serve(request, page, { ...pageHeaders, "cache-control": "no-cache", etag });
+  const headers = { ...pageHeaders, "cache-control": "no-cache", etag };
+  // With analytics the page differs from the built file and its compressed copies.
+  if (html !== built) return new Response(html, { headers: { "content-type": page.type, ...headers } });
+  return serve(request, page, headers);
 }
 
 export function pageWith(head: string): Response {
