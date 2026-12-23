@@ -320,6 +320,11 @@ export function blend(
   fill(unknown, Infinity);
   fill(known, Infinity);
   const have = new Set(picked.map(keyOf));
+  const rest = queues((key) => !have.has(key), reserve);
+  for (const song of roundRobin(rest, size - picked.length, Infinity, [])) {
+    have.add(keyOf(song));
+    picked.push(song);
+  }
   picked.push(...longestAgo((key) => !have.has(key), [...artists, ...reserve], size - picked.length));
   return shuffle(picked, random);
 }
@@ -572,7 +577,7 @@ function onThisDay(db: Database, l: Listening, account: string, now: number): Mi
   return { id: "on-this-day", name: "on this day", description: `what you played around ${date} last year`, songs };
 }
 
-function daylist(db: Database, l: Listening, account: string, day: number, slot: Slot, tzMinutes: number): Mix | null {
+function daylist(db: Database, l: Listening, account: string, day: number, slot: Slot, tzMinutes: number, today: Mix[]): Mix | null {
   const counts = new Map<string, number>();
   for (const play of l.plays) {
     if (!play.song.artist) continue;
@@ -588,6 +593,7 @@ function daylist(db: Database, l: Listening, account: string, day: number, slot:
     .map(([artist]) => artist);
   if (!artists.length) return null;
   const avoid = heardInMixes(db, account, day - DAYLIST_AVOIDS_DAYS, day);
+  for (const mix of today) for (const song of mix.songs) avoid.set(keyOf(song), day);
   for (const key of l.liked) avoid.delete(key);
   const songs = blend(l, artists, DAYLIST_SIZE, seeded(`${account}:${day}:${slot}`), { avoid });
   return { id: "daylist", name: "daylist", description: `${WEEKDAYS[weekdayOf(day)]} ${slot}: ${artistNames(l, artists)}`, songs };
@@ -607,13 +613,14 @@ export function madeForYou(
   if (!l) return [];
   // The radar follows who you follow, auto-follows included, so they must be current before it is built.
   syncAutoFollows(db, account, now);
+  const today = daily(db, l, account, day, liked !== null);
   return [
-    ...daily(db, l, account, day, liked !== null),
+    ...today,
     freshFinds(db, l),
     discover(l, account, lastFriday(day), boosted),
     releaseRadar(db, l, account, now),
     onThisDay(db, l, account, now),
-    daylist(db, l, account, day, slotOf(hour), tzMinutes),
+    daylist(db, l, account, day, slotOf(hour), tzMinutes, today),
   ].filter((mix): mix is Mix => mix !== null);
 }
 

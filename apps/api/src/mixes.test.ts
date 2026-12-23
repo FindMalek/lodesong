@@ -480,16 +480,30 @@ test("one artist's songs are counted together, wherever in the mix they come fro
   expect(songs.filter((item) => item.artist === "Relative").length).toBeLessThanOrEqual(10);
 });
 
+test("a mix is filled up from the rest of its family when today's artists run out", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  songsOf(db, ["A"], 5);
+  songsOf(db, ["Relative"], 60);
+  heard(db, "s:u", ["A", "Relative"], 1);
+  const l = listening(db, "s", "s:u", NOW) as Listening;
+  const lane = { day: 10, unheard: [], others: new Set<string>() };
+  expect(blend(l, ["a"], 50, seeded("x"), { reserve: ["relative"], lane })).toHaveLength(50);
+});
+
 test("the daylist stays off the songs of the daily mixes while there are others", () => {
   const db = openLibraryDb(":memory:");
   createIndexTables(db);
   songsOf(db, ["Seed"], 200);
   heard(db, "s:u", ["Seed"], 80);
-  const made = madeForYou(db, "s", "s:u", { day: 20_000, hour: new Date(NOW).getUTCHours(), tzMinutes: 0 }, NOW);
-  const daylist = made.find((mix) => mix.id === "daylist")?.songs ?? [];
-  const mixed = new Set(made.filter((mix) => mix.id.startsWith("daily-")).flatMap((mix) => mix.songs.map(keyOf)));
-  expect(daylist.length).toBeGreaterThan(20);
-  expect(daylist.filter((item) => mixed.has(keyOf(item)))).toEqual([]);
+  const slot = { day: 20_000, hour: new Date(NOW).getUTCHours(), tzMinutes: 0 };
+  for (const liked of [null, new Set<string>()]) {
+    const made = madeForYou(db, "s", "s:u", slot, NOW, new Set(), liked);
+    const daylist = made.find((mix) => mix.id === "daylist")?.songs ?? [];
+    const mixed = new Set(made.filter((mix) => mix.id.startsWith("daily-")).flatMap((mix) => mix.songs.map(keyOf)));
+    expect(daylist.length).toBeGreaterThan(20);
+    expect(daylist.filter((item) => mixed.has(keyOf(item)))).toEqual([]);
+  }
 });
 
 test("a song you never played stays away for more than a week when the library is big enough", () => {

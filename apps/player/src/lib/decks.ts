@@ -520,11 +520,12 @@ export class Decks {
   load(songId: string, url: string, requested: number, startAt: number, autoplay: boolean): void {
     const factor = finite(requested);
     clearTimeout(this.timer);
+    clearTimeout(this.startTimer);
+    this.playing.wantsPlay = false;
     this.armed = null;
     let faded = false;
     if (this.idle.songId === songId && (this.idle.element.src || this.idle.sizing) && !this.idle.element.error) {
       const from = this.playing;
-      from.wantsPlay = false;
       this.active = 1 - this.active;
       const to = this.playing;
       if (this.fadesSkips && autoplay && !from.element.paused && from.gain && to.gain && this.context) {

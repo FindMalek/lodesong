@@ -85,7 +85,10 @@ function byCompany(l: Listening, artists: string[], room: number, keyOf: (song: 
   return [...new Set(turns.filter((artist): artist is string => artist !== undefined))]
     .map((artist) => ({
       artist,
-      songs: (l.byArtist.get(artist) ?? []).filter((song) => !l.playedKeys.has(keyOf(song)) && !limits.used.has(keyOf(song))),
+      songs: (l.byArtist.get(artist) ?? []).filter((song) => {
+        const key = keyOf(song);
+        return !l.playedKeys.has(key) && !limits.used.has(key) && !limits.avoid.has(key);
+      }),
     }))
     .filter((entry) => entry.songs.length)
     .slice(0, room)
@@ -102,14 +105,13 @@ export function discoveryLane(
   limits: LaneLimits,
   random: () => number,
 ): Song[] {
-  const { avoid } = limits;
   const room = Math.round(left * LANE_SHARE);
   const { songs: picked, taken } = pickSound(bySound(l, artists, limits, random), room, cap, limits.had);
   if (picked.length >= room) return picked;
   const have = new Set(picked.map(keyOf));
   const company = byCompany(l, artists, room, keyOf, limits, random).map((entry) => ({
     artist: entry.artist,
-    songs: entry.songs.filter((song) => !have.has(keyOf(song)) && !avoid.has(keyOf(song))),
+    songs: entry.songs.filter((song) => !have.has(keyOf(song))),
   }));
   const more = roundRobin(
     company.map((entry) => entry.songs),

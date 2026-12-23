@@ -188,6 +188,7 @@ test("the first play gets sound back when the audio context died before it", asy
   await addNeutral(page);
   await page.locator(NEUTRAL).click();
   await expect.poll(() => outputStates(page), { timeout: SLOW }).toEqual(["running"]);
+  await page.waitForTimeout(500);
   await page.evaluate(() => (window as unknown as { __hang: () => Promise<unknown> }).__hang());
   await page.getByRole("button", { name: "play", exact: true }).first().click();
   await expect.poll(() => outputStates(page), { timeout: SLOW }).toEqual(["closed", "running"]);
