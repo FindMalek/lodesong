@@ -309,6 +309,7 @@ function onMessage(message: DeviceServerMessage): void {
       player.setRemote(null);
       clearInterval(mirrorTimer);
       const wanted = message.state;
+      clearTimeout(takeTimer);
       const taken = taking;
       const play = taken?.playing ?? wanted?.playing === true;
       taking = null;
