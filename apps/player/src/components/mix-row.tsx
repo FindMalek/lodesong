@@ -53,7 +53,9 @@ async function saveAsPlaylists(stamp: string, mixes: Mix[]): Promise<Playlist[]>
   const mine = (playlists?.playlists?.playlist ?? []).filter((playlist) => playlist.owner === getUser());
   const made = await Promise.all(
     mixes.map(async (mix) => {
-      const existing = mine.find((playlist) => playlist.name === mix.name);
+      // Its name is one people use too, so theirs isn't written over.
+      const ours = (playlist: Playlist) => mix.id !== "fresh-finds" || playlist.comment?.startsWith("new to your library");
+      const existing = mine.find((playlist) => playlist.name === mix.name && ours(playlist));
       const songId = mix.songs.map((song) => song.id);
       const reply = await api<{ playlist?: { id: string } }>(
         "createPlaylist",

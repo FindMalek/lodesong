@@ -294,6 +294,12 @@ test("nothing is counted as offered while removals are held back", () => {
   freeze(db);
   markShown(db, "s:u", [NEW], NOW);
   expect(db.query("select shown from fetched_songs").get()).toEqual({ shown: null });
+  const switchedOff = (state: string) => {
+    db.run("update fetched_songs set state = ?", [state]);
+    freeze(db);
+    return db.query<{ state: string }, []>("select state from fetched_songs").get()?.state;
+  };
+  expect(["leaving", "keeping"].map(switchedOff)).toEqual(["trial", "keeping"]);
 });
 
 test("a pause ends once everybody can be read again, even with a song navidrome doesn't know", async () => {

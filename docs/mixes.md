@@ -16,7 +16,7 @@ playlists, so your phone and every other Subsonic app have them too.
 | **focus mix, late night mix, energy mix** | with `GROQ_API_KEY`: Groq sorts the artists you play into moods once a week (one call, cached), and each mix is a fresh blend of their songs every day, in turns, no artist over a fifth | every day |
 | **… · weekly** | with `GROQ_API_KEY`, after [Sonaraem](https://github.com/FindMalek/sonaraem): up to five playlists Groq names and fills by grouping the artists you play by shared sound and mood; no artist takes over a list | every week |
 
-They need some listening history first (a few days of plays). A card opens its playlist; the play button on a card
+All but fresh finds need some listening history first (a few days of plays). A card opens its playlist; the play button on a card
 starts it. Plays are matched to the library by artist and title, so a tagger moving files doesn't lose your history. A song that exists under two ids counts once (the newest copy), and "never play" on one of them covers both.
 Songs marked "never in shuffle or radio" are left out. A song marked never leaves today's mixes at once and the gap stays until tomorrow's.
 

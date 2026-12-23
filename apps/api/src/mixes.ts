@@ -624,7 +624,6 @@ export function madeForYou(
   boosted: Set<string> = new Set(),
   liked: Set<string> | null = new Set(),
 ): Mix[] {
-  createFindTables(db);
   const l = listening(db, server, account, now, liked ?? new Set());
   if (!l) {
     const finds = freshFinds(db, freshSongs(db, server, account, now));
