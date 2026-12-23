@@ -87,6 +87,24 @@ test("play lands here when the device that had the song is asleep", async ({ pag
   await expect(other.getByRole("contentinfo").getByRole("button", { name: "pause" })).toBeVisible();
 });
 
+test("a pause lands here, paused, when the device that was playing fell asleep", async ({ page, context }) => {
+  let asleep = false;
+  await join(page, "e2e:fell-asleep", () => asleep);
+  await signIn(page);
+  await page.goto("/album/al-26");
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  const other = await context.newPage();
+  await join(other, "e2e:fell-asleep");
+  await other.goto("/");
+  await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeVisible({ timeout: 10_000 });
+  const there = other.getByRole("contentinfo");
+  await expect(there.getByRole("button", { name: "pause" })).toBeVisible();
+  asleep = true;
+  await there.getByRole("button", { name: "pause" }).click();
+  await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeHidden({ timeout: 10_000 });
+  await expect(there.getByRole("button", { name: "play", exact: true })).toBeVisible();
+});
+
 test("a device that answers but starts slowly keeps the song", async ({ page, context }) => {
   const account = "e2e:slow";
   await page.addInitScript(() => {
@@ -109,6 +127,8 @@ test("a device that answers but starts slowly keeps the song", async ({ page, co
     (window as unknown as { __slow: boolean }).__slow = true;
   });
   await other.getByRole("contentinfo").getByRole("button", { name: "play", exact: true }).click();
+  await other.waitForTimeout(1500);
+  await expect(other.getByRole("contentinfo").getByRole("button", { name: "pause" })).toBeVisible();
   await expect(page.getByRole("contentinfo").getByRole("button", { name: "pause" })).toBeVisible({ timeout: 9000 });
   await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeVisible();
 });

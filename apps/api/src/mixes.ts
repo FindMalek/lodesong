@@ -273,15 +273,26 @@ export function blend(
     const by = perArtist(familiar);
     for (const [index, artist] of artists.entries()) taken[index] = by.get(artist) ?? 0;
   }
-  const found = lane ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, { avoid, used, ...lane }, random) : [];
+  const found = lane
+    ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, { avoid, used, ...lane, had: perArtist(familiar) }, random)
+    : [];
   const fresh = roundRobin(unknown, size - familiar.length - found.length, cap, taken);
   const picked = [...familiar, ...found, ...fresh];
   const fill = (queue: Song[][], limit: number) => picked.push(...roundRobin(queue, size - picked.length, limit, taken));
   fill(known, cap);
   if (picked.length < size && reserve.length) {
     const have = new Set(picked.map(keyOf));
-    const extra = queues((key) => !have.has(key), shuffle(reserve, random));
-    picked.push(...roundRobin(extra, size - picked.length, cap, []));
+    const by = perArtist(picked);
+    const rest = shuffle(reserve, random);
+    const extra = queues((key) => !have.has(key), rest);
+    picked.push(
+      ...roundRobin(
+        extra,
+        size - picked.length,
+        cap,
+        rest.map((artist) => by.get(artist) ?? 0),
+      ),
+    );
   }
   if (lane) {
     const have = new Set(picked.map(keyOf));
@@ -406,12 +417,14 @@ function daily(db: Database, l: Listening, account: string, day: number, keep = 
   }
   const families = artistFamilies(l, seeds, (artist) => Number(Bun.hash.crc32(`${account}:${day}:${artist}`)));
   const used = new Set<string>();
+  const strangers = new Set<string>();
   const mixes = families.map((family, index): Mix => {
     const random = seeded(`${account}:${day}:${family.seed}`);
     const artists = todaysArtists(family, random);
-    const others = new Set(
-      families.filter((other) => other !== family).flatMap((other) => [other.seed, ...other.played, ...other.unheard]),
-    );
+    const others = new Set([
+      ...strangers,
+      ...families.filter((other) => other !== family).flatMap((other) => [other.seed, ...other.played, ...other.unheard]),
+    ]);
     const inToday = new Set(artists);
     const songs = blend(l, artists, PER_MIX, random, {
       reserve: [...family.played, ...family.unheard].filter((artist) => !inToday.has(artist)),
@@ -419,7 +432,10 @@ function daily(db: Database, l: Listening, account: string, day: number, keep = 
       used,
       lane: { day, unheard: sample(family.unheard, UNHEARD_ARTISTS, random), others },
     });
-    for (const song of songs) used.add(keyOf(song));
+    for (const song of songs) {
+      used.add(keyOf(song));
+      strangers.add(normalize(song.artist ?? ""));
+    }
     return { id: `daily-${index + 1}`, name: `daily mix ${index + 1}`, description: artistNames(l, artists), songs };
   });
   if (stored.length >= mixes.length) return stored;

@@ -182,6 +182,18 @@ test("play after a pause gets sound back when the audio context never resumes", 
   expect(await page.evaluate(() => (window as unknown as { __reports: string[] }).__reports)).toContain("playback stuck: context, rebuilt");
 });
 
+test("the first play gets sound back when the audio context died before it", async ({ page, signedIn }) => {
+  await hangable(page);
+  await signedIn.goto("/album/al-3");
+  await addNeutral(page);
+  await page.locator(NEUTRAL).click();
+  await expect.poll(() => outputStates(page), { timeout: SLOW }).toEqual(["running"]);
+  await page.evaluate(() => (window as unknown as { __hang: () => Promise<unknown> }).__hang());
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  await expect.poll(() => outputStates(page), { timeout: SLOW }).toEqual(["closed", "running"]);
+  await expect.poll(() => outputLevel(page), { timeout: SLOW }).toBeGreaterThan(AUDIBLE);
+});
+
 test("a song that is still downloading gets sound back too", async ({ page, signedIn, browserName }) => {
   test.skip(browserName !== "webkit", "only WebKit downloads a stream of unknown length");
   const songs = await songsOf("al-30");
@@ -236,9 +248,7 @@ test("a play the browser refuses is left alone: no repair, no report, and the ne
   await bar(page).getByRole("button", { name: "play", exact: true }).click();
   await page.waitForTimeout(4000);
   expect(await outputStates(page)).toEqual(["running"]);
-  expect(await page.evaluate(() => (window as unknown as { __seen: { reports: string[] } }).__seen.reports)).toEqual([
-    "play refused: NotAllowedError",
-  ]);
+  expect(await page.evaluate(() => (window as unknown as { __seen: { reports: string[] } }).__seen.reports)).toEqual(["play refused"]);
   await refuse(false);
   await bar(page).getByRole("button", { name: "play", exact: true }).click();
   await expect.poll(() => outputLevel(page), { timeout: SLOW }).toBeGreaterThan(AUDIBLE);

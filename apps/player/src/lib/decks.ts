@@ -60,7 +60,7 @@ export interface MediaEvent {
   detail?: string;
 }
 
-const isRefusal = (error: unknown) => error instanceof DOMException && error.name === "NotAllowedError";
+export const isRefusal = (error: unknown) => error instanceof DOMException && error.name === "NotAllowedError";
 
 export interface DeckEvents {
   playing: () => void;
@@ -267,6 +267,9 @@ export class Decks {
         this.setGain(deck, deck === this.playing ? deck.factor : 0);
         deck.element.volume = 1;
       }
+      context.onstatechange = () => {
+        if (context.state === "running") this.ran = true;
+      };
       this.context = context;
       this.master = master;
       if (this.onLevels) void this.levels(this.onLevels);

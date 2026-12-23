@@ -30,6 +30,8 @@ const VOLUME_PUBLISH_MS = 300;
 const VOLUME_HOLD_MS = 800;
 /** A device that answers a play keeps the song, however slowly it starts; one that says nothing for this long is asleep. */
 const ANSWER_MS = 3000;
+/** The answer to a play still says paused until the sound starts. */
+const PLAY_HOLD_MS = 5000;
 
 const CLAIM_KEY = "keep-player:device-claim:";
 const CLAIM_MS = 10_000;
@@ -154,7 +156,8 @@ function mirror(): void {
     mirrored = ids(wanted.songs);
     player.adopt(wanted.songs as Song[], 0, at);
   }
-  player.mirror(wanted.playing, at);
+  if (wanted.playing) playHeldUntil = 0;
+  player.mirror(wanted.playing || Date.now() < playHeldUntil, at);
 }
 
 function startPublishing(): void {
@@ -197,11 +200,12 @@ function answer(): void {
 const command = (value: DeviceCommand) => send({ t: "command", command: value });
 
 let takeTimer: ReturnType<typeof setTimeout> | undefined;
-let playTaken = false;
+let playTaken: boolean | null = null;
+let playHeldUntil = 0;
 
-function takeOver(): void {
-  if (!remoteOf() || !last || last.state.playing) return;
-  playTaken = true;
+function takeOver(playing: boolean): void {
+  if (!remoteOf()) return;
+  playTaken = playing;
   send({ t: "transfer", to: sessionState.get().you });
 }
 
@@ -210,7 +214,8 @@ const REMOTE = {
     player.mirror(playing, player.getPosition());
     command({ action: "toggle", playing });
     clearTimeout(takeTimer);
-    if (playing) takeTimer = setTimeout(takeOver, ANSWER_MS);
+    playHeldUntil = playing ? Date.now() + PLAY_HOLD_MS : 0;
+    takeTimer = setTimeout(() => takeOver(playing), ANSWER_MS);
   },
   next: () => command({ action: "next" }),
   previous: () => command({ action: "previous" }),
@@ -301,8 +306,8 @@ function onMessage(message: DeviceServerMessage): void {
       player.setRemote(null);
       clearInterval(mirrorTimer);
       const wanted = message.state;
-      const play = playTaken || wanted?.playing === true;
-      playTaken = false;
+      const play = playTaken ?? wanted?.playing === true;
+      playTaken = null;
       if (!wanted?.songs.length) return;
       const at = expectedPosition({ song: null, ...wanted }, message.stamped, offset, Date.now());
       if (ids(wanted.songs) !== upcomingHere()) player.adopt(wanted.songs as Song[], 0, at);
@@ -335,7 +340,7 @@ function connect(): void {
   };
   ws.onclose = () => {
     if (socket !== ws) return;
-    playTaken = false;
+    playTaken = null;
     socket = null;
     sessionState.set({ connected: false, devices: [] });
     applyRole();

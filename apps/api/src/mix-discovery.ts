@@ -13,6 +13,7 @@ const LANE_JITTER = 0.2;
 const SOUND_TASTE = 0.1;
 
 export interface LaneLimits {
+  had?: Map<string, number>;
   avoid: { has(key: string): boolean };
   used: Set<string>;
   others: Set<string>;
@@ -56,8 +57,13 @@ function bySound(l: Listening, artists: string[], limits: LaneLimits, random: ()
   return scored.sort((a, b) => a.far - b.far);
 }
 
-function pickSound(sound: Candidate[], room: number, cap: number): { songs: Song[]; taken: Map<string, number> } {
-  const taken = new Map<string, number>();
+function pickSound(
+  sound: Candidate[],
+  room: number,
+  cap: number,
+  had?: Map<string, number>,
+): { songs: Song[]; taken: Map<string, number> } {
+  const taken = new Map(had);
   const songs: Song[] = [];
   for (const entry of sound) {
     if (songs.length >= room) break;
@@ -98,7 +104,7 @@ export function discoveryLane(
 ): Song[] {
   const { avoid } = limits;
   const room = Math.round(left * LANE_SHARE);
-  const { songs: picked, taken } = pickSound(bySound(l, artists, limits, random), room, cap);
+  const { songs: picked, taken } = pickSound(bySound(l, artists, limits, random), room, cap, limits.had);
   if (picked.length >= room) return picked;
   const have = new Set(picked.map(keyOf));
   const company = byCompany(l, artists, room, keyOf, limits, random).map((entry) => ({

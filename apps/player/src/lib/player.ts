@@ -1,7 +1,7 @@
 import { useRef, useSyncExternalStore } from "react";
 import type { FrameSource } from "./audio/types";
 import { fadeBetween } from "./crossfade";
-import { Decks } from "./decks";
+import { Decks, isRefusal } from "./decks";
 import { fromDb, replayGainFactor } from "./eq";
 import { report } from "./error-report";
 import { notify } from "./notify";
@@ -495,9 +495,7 @@ function load(autoplay: boolean, startAt = 0): void {
 
 function refused(error: unknown): void {
   set({ playing: false, buffering: false });
-  const name = error instanceof Error ? error.name : String(error);
-  const superseded = name === "AbortError";
-  if (!superseded) report(`play refused: ${name}`, { hidden: document.hidden });
+  if (isRefusal(error)) report("play refused", { hidden: document.hidden });
 }
 
 function advance(queue: Q.Queue, startAt = 0): void {

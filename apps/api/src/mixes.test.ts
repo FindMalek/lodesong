@@ -432,6 +432,65 @@ test("known songs that come back count towards their artist's fifth", () => {
   for (const artist of artists) expect(songs.filter((item) => item.artist === artist).length).toBeLessThanOrEqual(10);
 });
 
+test("songs of yesterday's mix stay out of today's while there are others", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  const artists = ["A", "B", "C", "D", "E", "F"];
+  songsOf(db, artists, 40);
+  const avoid = new Map<string, number>();
+  for (const artist of artists)
+    for (let i = 0; i < 20; i++) {
+      if (i < 10) playsOf(db, "s:u", artist, `${artist} ${i}`);
+      avoid.set(keyOf({ artist, title: `${artist} ${i}` }), 9);
+    }
+  const songs = blend(
+    listening(db, "s", "s:u", NOW) as Listening,
+    artists.map((artist) => artist.toLowerCase()),
+    50,
+    seeded("x"),
+    { avoid, lane: { day: 10, unheard: [], others: new Set() } },
+  );
+  expect(songs).toHaveLength(50);
+  expect(songs.filter((item) => avoid.has(keyOf(item)))).toEqual([]);
+});
+
+test("one artist's songs are counted together, wherever in the mix they come from", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  const artists = ["A", "B", "C", "D", "E"];
+  songsOf(db, [...artists, "Relative"], 60);
+  const avoid = new Map<string, number>();
+  for (const artist of artists) {
+    heard(db, "s:u", [artist, "Relative"], 1);
+    for (let i = 0; i < 10; i++) {
+      playsOf(db, "s:u", artist, `${artist} ${i}`);
+      avoid.set(keyOf({ artist, title: `${artist} ${i}` }), 9);
+    }
+  }
+  for (let i = 0; i < 20; i++) playsOf(db, "s:u", "Relative", `Relative ${i}`);
+  const songs = blend(
+    listening(db, "s", "s:u", NOW) as Listening,
+    artists.map((artist) => artist.toLowerCase()),
+    50,
+    seeded("x"),
+    { avoid, reserve: ["relative"], lane: { day: 10, unheard: [], others: new Set() } },
+  );
+  expect(songs).toHaveLength(50);
+  expect(songs.filter((item) => item.artist === "Relative").length).toBeLessThanOrEqual(10);
+});
+
+test("the daylist stays off the songs of the daily mixes while there are others", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  songsOf(db, ["Seed"], 200);
+  heard(db, "s:u", ["Seed"], 80);
+  const made = madeForYou(db, "s", "s:u", { day: 20_000, hour: new Date(NOW).getUTCHours(), tzMinutes: 0 }, NOW);
+  const daylist = made.find((mix) => mix.id === "daylist")?.songs ?? [];
+  const mixed = new Set(made.filter((mix) => mix.id.startsWith("daily-")).flatMap((mix) => mix.songs.map(keyOf)));
+  expect(daylist.length).toBeGreaterThan(20);
+  expect(daylist.filter((item) => mixed.has(keyOf(item)))).toEqual([]);
+});
+
 test("a song you never played stays away for more than a week when the library is big enough", () => {
   const db = openLibraryDb(":memory:");
   createIndexTables(db);
