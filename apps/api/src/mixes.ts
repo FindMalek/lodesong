@@ -3,7 +3,7 @@ import { normalize } from "@lodesong/shared/normalize";
 import { type Features, featuresFor } from "./audiomuse";
 import { createFindTables, findsVersion, markMixed, pausedReason, trials } from "./fresh-finds";
 import { FRESH_FINDS } from "./made-for-you";
-import { discoveryLane, FAMILIAR_WINDOW_DAYS, familiarShare } from "./mix-discovery";
+import { discoveryLane, FAMILIAR_WINDOW_DAYS, familiarShare, LEAST_FAMILIAR } from "./mix-discovery";
 import { ARTIST_CAP, artistFamilies, closest, type Family, roundRobin, sample, todaysArtists } from "./mix-pool";
 import { rankByTaste, type Signal } from "./mix-scoring";
 import { readPrefs } from "./prefs";
@@ -18,6 +18,7 @@ const MIN_PLAYS = 5;
 const SESSION_MS = 2 * 3_600_000;
 const KEEP_DAYS = 14;
 const KNOWN_REST_DAYS = 7;
+const LEAST_REST_DAYS = 2;
 const UNHEARD_ARTISTS = 15;
 const FRESH_A_DAY = 2;
 /** Early enough to be heard: people rarely reach the end of a mix. */
@@ -222,7 +223,7 @@ type Avoid = Map<string, number>;
 interface BlendOptions {
   avoid?: Avoid;
   used?: Set<string>;
-  lane?: { unheard: string[]; others: Set<string> };
+  lane?: { day: number; unheard: string[]; others: Set<string> };
   reserve?: string[];
 }
 
@@ -245,11 +246,28 @@ export function blend(
         random,
       ),
     );
-  const known = queues((key) => l.playedKeys.has(key));
+  const longestAgo = (wanted: (key: string) => boolean, from: string[], count: number) =>
+    from
+      .flatMap((artist) => l.byArtist.get(artist) ?? [])
+      .map((song) => ({ song, key: keyOf(song), order: random() }))
+      .filter(({ key }) => avoid.has(key) && !used.has(key) && wanted(key))
+      .sort((a, b) => (avoid.get(a.key) ?? 0) - (avoid.get(b.key) ?? 0) || a.order - b.order)
+      .slice(0, Math.max(count, 0))
+      .map((entry) => entry.song);
   const unknown = queues((key) => !l.playedKeys.has(key));
   const cap = Math.ceil(size * ARTIST_CAP);
   const taken = artists.map(() => 0);
+  const isKnown = (key: string) => l.playedKeys.has(key);
+  const known = queues(isKnown);
   const familiar = roundRobin(known, Math.round(size * l.familiar), cap, taken);
+  if (lane) {
+    const wants = Math.round(size * l.familiar) - familiar.length;
+    const resting = longestAgo(isKnown, artists, Infinity);
+    const relatives = queues(isKnown, shuffle(reserve, random));
+    familiar.push(...roundRobin(relatives, Math.min(wants, resting.length), cap, []));
+    const rested = resting.filter((song) => (avoid.get(keyOf(song)) ?? 0) <= lane.day - LEAST_REST_DAYS);
+    familiar.push(...rested.slice(0, Math.max(Math.round(size * LEAST_FAMILIAR) - familiar.length, 0)));
+  }
   const found = lane ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, { avoid, used, ...lane }, random) : [];
   const fresh = roundRobin(unknown, size - familiar.length - found.length, cap, taken);
   const picked = [...familiar, ...found, ...fresh];
@@ -262,15 +280,8 @@ export function blend(
   }
   fill(unknown, Infinity);
   fill(known, Infinity);
-  if (picked.length < size) {
-    const have = new Set(picked.map(keyOf));
-    const again = artists
-      .flatMap((artist) => l.byArtist.get(artist) ?? [])
-      .map((song) => ({ song, key: keyOf(song), order: random() }))
-      .filter(({ key }) => avoid.has(key) && !used.has(key) && !have.has(key))
-      .sort((a, b) => (avoid.get(a.key) ?? 0) - (avoid.get(b.key) ?? 0) || a.order - b.order);
-    picked.push(...again.slice(0, size - picked.length).map((entry) => entry.song));
-  }
+  const have = new Set(picked.map(keyOf));
+  picked.push(...longestAgo((key) => !have.has(key), [...artists, ...reserve], size - picked.length));
   return shuffle(picked, random);
 }
 
@@ -412,7 +423,7 @@ function daily(db: Database, l: Listening, account: string, day: number, keep = 
     for (const artist of [seed, ...closest(l, seed)]) around.add(artist);
     seeds.push(seed);
   }
-  const families = artistFamilies(l, seeds);
+  const families = artistFamilies(l, seeds, (artist) => Number(Bun.hash.crc32(`${account}:${day}:${artist}`)));
   const used = new Set<string>();
   const mixes = families.map((family, index): Mix => {
     const random = seeded(`${account}:${day}:${family.seed}`);
@@ -425,7 +436,7 @@ function daily(db: Database, l: Listening, account: string, day: number, keep = 
       reserve: [...family.played, ...family.unheard].filter((artist) => !inToday.has(artist)),
       avoid,
       used,
-      lane: { unheard: sample(family.unheard, UNHEARD_ARTISTS, random), others },
+      lane: { day, unheard: sample(family.unheard, UNHEARD_ARTISTS, random), others },
     });
     for (const song of songs) used.add(keyOf(song));
     return { id: `daily-${index + 1}`, name: `daily mix ${index + 1}`, description: artistNames(l, artists), songs };
@@ -532,9 +543,9 @@ function daylist(db: Database, l: Listening, account: string, day: number, slot:
     .slice(0, 6)
     .map(([artist]) => artist);
   if (!artists.length) return null;
-  const songs = blend(l, artists, DAYLIST_SIZE, seeded(`${account}:${day}:${slot}`), {
-    avoid: heardInMixes(db, account, day - DAYLIST_AVOIDS_DAYS, day),
-  });
+  const avoid = heardInMixes(db, account, day - DAYLIST_AVOIDS_DAYS, day);
+  for (const key of l.liked) avoid.delete(key);
+  const songs = blend(l, artists, DAYLIST_SIZE, seeded(`${account}:${day}:${slot}`), { avoid });
   return { id: "daylist", name: "daylist", description: `${WEEKDAYS[weekdayOf(day)]} ${slot}: ${artistNames(l, artists)}`, songs };
 }
 

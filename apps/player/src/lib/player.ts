@@ -259,6 +259,7 @@ const decks = new Decks({
   error: () => void onMediaError(),
   sizing: () => set({ buffering: true }),
   failed: () => recover(),
+  refused: (error) => refused(error),
   stuck: ({ what, fix, detail }) => report(`playback stuck: ${what}, ${fix}`, detail),
 });
 

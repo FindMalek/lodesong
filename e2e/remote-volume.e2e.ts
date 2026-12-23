@@ -5,7 +5,7 @@ import { expect, fakeMediaClock, signIn, test } from "./fixtures";
 // Two tabs of one account joined through the real DeviceHub, as the server does with ONE_SESSION on.
 const hub = new DeviceHub();
 
-/** `asleep` answers true while the device is frozen: still connected, and nothing reaches it. */
+/** `asleep` answers true while the device is frozen: still connected, and nothing reaches it or leaves it. */
 async function join(page: Page, account = "e2e:volume", asleep = () => false): Promise<void> {
   await page.addInitScript(fakeMediaClock);
   await page.route("**/auth/session", async (route) => {
@@ -24,7 +24,9 @@ async function join(page: Page, account = "e2e:volume", asleep = () => false): P
       close: () => ws.close(),
     };
     hub.join(account, peer);
-    ws.onMessage((message) => hub.handle(account, peer, String(message)));
+    ws.onMessage((message) => {
+      if (!asleep()) hub.handle(account, peer, String(message));
+    });
     ws.onClose(() => hub.leave(account, peer));
   });
 }
@@ -83,4 +85,30 @@ test("play lands here when the device that had the song is asleep", async ({ pag
   await other.getByRole("contentinfo").getByRole("button", { name: "play", exact: true }).click();
   await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeHidden({ timeout: 10_000 });
   await expect(other.getByRole("contentinfo").getByRole("button", { name: "pause" })).toBeVisible();
+});
+
+test("a device that answers but starts slowly keeps the song", async ({ page, context }) => {
+  const account = "e2e:slow";
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = async function () {
+      if ((window as unknown as { __slow?: boolean }).__slow) await new Promise((resolve) => setTimeout(resolve, 5000));
+      return play.call(this);
+    };
+  });
+  await join(page, account);
+  await signIn(page);
+  await page.goto("/album/al-26");
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  const other = await context.newPage();
+  await join(other, account);
+  await other.goto("/");
+  await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("contentinfo").getByRole("button", { name: "pause" }).click();
+  await page.evaluate(() => {
+    (window as unknown as { __slow: boolean }).__slow = true;
+  });
+  await other.getByRole("contentinfo").getByRole("button", { name: "play", exact: true }).click();
+  await expect(page.getByRole("contentinfo").getByRole("button", { name: "pause" })).toBeVisible({ timeout: 9000 });
+  await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeVisible();
 });

@@ -4,7 +4,7 @@ import { rankByTaste, tasteOf } from "./mix-scoring";
 import type { Listening } from "./mixes";
 import type { StatsSong as Song } from "./stats";
 
-const FAMILIAR_MIN = 0.4;
+export const LEAST_FAMILIAR = 0.4;
 const FAMILIAR_MAX = 0.85;
 const FAMILIAR_PLAYS_PER_SONG = 5;
 export const FAMILIAR_WINDOW_DAYS = 30;
@@ -26,7 +26,7 @@ export function familiarShare(recent: Map<string, number>): number {
   let plays = 0;
   for (const count of recent.values()) plays += Math.min(count, FAMILIAR_PLAYS_PER_SONG);
   const repeated = plays ? 1 - recent.size / plays : 0;
-  return FAMILIAR_MIN + (FAMILIAR_MAX - FAMILIAR_MIN) * repeated;
+  return LEAST_FAMILIAR + (FAMILIAR_MAX - LEAST_FAMILIAR) * repeated;
 }
 
 const distance = (a: Features, b: Features) => Math.hypot(a.energy - b.energy, a.valence - b.valence, a.danceability - b.danceability);

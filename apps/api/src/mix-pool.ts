@@ -2,6 +2,7 @@ import type { Listening } from "./mixes";
 
 const POOL_ARTISTS = 15;
 const FAMILY_ARTISTS = 45;
+const CLOSER_FIRST = 3;
 const HOP_FANOUT = 5;
 const HOP_DECAY = 0.5;
 export const ARTIST_CAP = 0.2;
@@ -50,8 +51,8 @@ export interface Family {
   unheard: string[];
 }
 
-/** Seeds take turns claiming the closest artist left, so none is in two mixes. */
-export function artistFamilies(l: Listening, seeds: string[]): Family[] {
+/** The seed with the fewest songs so far claims the closest artist left: none is in two mixes, and none is left with a handful. */
+export function artistFamilies(l: Listening, seeds: string[], order: (artist: string) => number = () => 0): Family[] {
   const likeness = genreLikeness(l);
   const claimed = new Set(seeds);
   const wishes = seeds.map((seed) => {
@@ -59,25 +60,33 @@ export function artistFamilies(l: Listening, seeds: string[]): Family[] {
     const scored = [...l.byArtist.keys()]
       .map((artist) => ({ artist, score: (near.get(artist) ?? 0) + likeness(seed, artist) }))
       .filter((entry) => entry.score > 0 && !claimed.has(entry.artist))
-      .sort((a, b) => b.score - a.score || a.artist.localeCompare(b.artist));
+      .sort((a, b) => b.score - a.score || order(a.artist) - order(b.artist) || a.artist.localeCompare(b.artist));
     return [scored.filter((entry) => l.counts.has(entry.artist)), scored.filter((entry) => !l.counts.has(entry.artist))].map((list) =>
       list.map((entry) => entry.artist),
     ) as [string[], string[]];
   });
   const families = seeds.map((seed): Family => ({ seed, played: [], unheard: [] }));
+  const songs = seeds.map((seed) => l.byArtist.get(seed)?.length ?? 0);
   for (const [side, kind] of [
     [0, "played"],
     [1, "unheard"],
-  ] as const)
-    for (let round = 0; round < FAMILY_ARTISTS; round++)
-      for (const [index, family] of families.entries()) {
-        const wish = wishes[index]?.[side] ?? [];
-        while (wish.length && claimed.has(wish[0] as string)) wish.shift();
-        const artist = wish.shift();
-        if (!artist) continue;
-        claimed.add(artist);
-        family[kind].push(artist);
+  ] as const) {
+    const open = new Set(families.keys());
+    while (open.size) {
+      const index = [...open].reduce((least, other) => ((songs[other] ?? 0) < (songs[least] ?? 0) ? other : least));
+      const wish = wishes[index]?.[side] ?? [];
+      while (wish.length && claimed.has(wish[0] as string)) wish.shift();
+      const artist = wish.shift();
+      const family = families[index]?.[kind];
+      if (!artist || !family || family.length >= FAMILY_ARTISTS) {
+        open.delete(index);
+        continue;
       }
+      claimed.add(artist);
+      family.push(artist);
+      songs[index] = (songs[index] ?? 0) + (l.byArtist.get(artist)?.length ?? 0);
+    }
+  }
   return families;
 }
 
@@ -85,7 +94,7 @@ export function sample(artists: string[], size: number, random: () => number): s
   if (artists.length <= size) return artists;
   const drawn = new Set(
     artists
-      .map((artist, rank) => ({ artist, key: random() ** (1 + rank / artists.length) }))
+      .map((artist, rank) => ({ artist, key: random() ** (1 + (CLOSER_FIRST * rank) / artists.length) }))
       .sort((a, b) => b.key - a.key)
       .slice(0, size)
       .map((entry) => entry.artist),

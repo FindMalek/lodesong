@@ -29,6 +29,8 @@ const VOLUME_MS = 100;
 const VOLUME_PUBLISH_MS = 300;
 const VOLUME_HOLD_MS = 800;
 const ANSWER_MS = 3000;
+/** It answered but plays nothing yet: loading, or repairing its sound (up to 5 s). */
+const AWAKE_MS = 10_000;
 
 const CLAIM_KEY = "keep-player:device-claim:";
 const CLAIM_MS = 10_000;
@@ -188,14 +190,20 @@ function startPublishing(): void {
   player.onSeeked(() => publish(true));
 }
 
+function answer(): void {
+  const now = snapshot();
+  if (now) send({ t: "state", state: now });
+}
+
 const command = (value: DeviceCommand) => send({ t: "command", command: value });
 
 let takeTimer: ReturnType<typeof setTimeout> | undefined;
+let asked = false;
 /** Play was pressed here: the state handed over still says paused. */
 let playTaken = false;
 
-/** The playing device never started: it is asleep or frozen but still connected, so the song plays here. */
 function takeOver(): void {
+  asked = false;
   if (!remoteOf() || !last || last.state.playing) return;
   playTaken = true;
   send({ t: "transfer", to: sessionState.get().you });
@@ -206,6 +214,7 @@ const REMOTE = {
     player.mirror(playing, player.getPosition());
     command({ action: "toggle", playing });
     clearTimeout(takeTimer);
+    asked = playing;
     if (playing) takeTimer = setTimeout(takeOver, ANSWER_MS);
   },
   next: () => command({ action: "next" }),
@@ -278,14 +287,22 @@ function onMessage(message: DeviceServerMessage): void {
     case "state":
       offset = clockOffset(message.now, Date.now());
       last = { state: message.state, stamped: message.stamped };
+      if (asked) {
+        asked = false;
+        clearTimeout(takeTimer);
+        if (!message.state.playing) takeTimer = setTimeout(takeOver, AWAKE_MS);
+      }
       mirrorVolume(message.state);
       mirror();
       return;
     case "command":
-      if (!remoteOf()) run(message.command);
+      if (remoteOf()) return;
+      run(message.command);
+      if (message.command.action === "toggle") answer();
       return;
     case "yield":
-      if (!player.element().paused) player.toggle(false);
+      // Also while nothing sounds yet: a song still downloading would start here later.
+      player.toggle(false);
       return;
     case "take": {
       offset = clockOffset(message.now, Date.now());
