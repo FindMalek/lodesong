@@ -17,6 +17,7 @@ function world(count: Record<string, number>, level: Record<string, number> = {}
     signals: new Map(),
     liked: new Set(),
     sounds: new Map(),
+    genres: new Map(),
     familiar: 0.6,
     now: NOW,
   };
@@ -40,7 +41,7 @@ function world(count: Record<string, number>, level: Record<string, number> = {}
   return l;
 }
 const lane = (l: Listening, left: number, cap: number, avoid = new Set<string>(), seed = "a") =>
-  discoveryLane(l, ["seed"], left, cap, keyOf, avoid, seeded(seed));
+  discoveryLane(l, ["seed"], left, cap, keyOf, { avoid, used: new Set(), others: new Set(), unheard: [] }, seeded(seed));
 const from = (songs: { artist?: string }[], artist: string) => songs.filter((item) => item.artist === artist);
 
 test("the lane is half of what's left, from the artists nearest in sound", () => {
@@ -69,7 +70,9 @@ test("one artist takes at most the cap, played songs never come back, and songs 
   expect(songs.some((item) => Number(item.title?.split(" ")[1]) < 5 && item.artist === "a")).toBe(false);
   const avoided = new Set(keys("a", 5, 30));
   expect(from(lane(l, 40, 20, avoided), "a")).toHaveLength(0);
-  expect(from(lane(world({ seed: 10, a: 30 }, { seed: 0.5, a: 0.5 }), 40, 20, new Set(keys("a", 0, 30))), "a")).toHaveLength(20);
+  expect(lane(world({ seed: 10, a: 30 }, { seed: 0.5, a: 0.5 }), 40, 20, new Set(keys("a", 0, 30)))).toEqual([]);
+  const limits = { avoid: new Set<string>(), used: new Set(keys("a", 5, 30)), others: new Set(["b"]), unheard: [] };
+  expect(discoveryLane(l, ["seed"], 40, 20, keyOf, limits, seeded("a"))).toEqual([]);
 });
 
 test("songs you skipped are left out of the sound lane and songs you like come a little earlier", () => {
@@ -123,13 +126,13 @@ test("without analysis the lane is the artists played most next to the mix, walk
   expect(songs.every((item) => item.artist?.startsWith("fresh"))).toBe(true);
 });
 
-test("the company lane keeps to the cap, to unplayed songs, and sends songs from the last days to the back", () => {
+test("the company lane keeps to the cap, to unplayed songs, and leaves out songs from the last days", () => {
   const l = world({ seed: 10, a: 40 }, {}, { seed: [["a", 5]] });
   for (const key of keys("a", 0, 10)) l.playedKeys.add(key);
   const avoided = new Set(keys("a", 10, 40));
-  const songs = lane(l, 40, 6, avoided);
-  expect(songs).toHaveLength(6);
-  expect(songs.every((item) => Number(item.title?.split(" ")[1]) >= 10)).toBe(true);
+  expect(lane(l, 40, 6)).toHaveLength(6);
+  expect(lane(l, 40, 6).every((item) => Number(item.title?.split(" ")[1]) >= 10)).toBe(true);
+  expect(lane(l, 40, 6, avoided)).toEqual([]);
   const fresh = lane(l, 40, 6, new Set(keys("a", 10, 15)));
   expect(fresh.some((item) => Number(item.title?.split(" ")[1]) < 15)).toBe(false);
 });
@@ -165,6 +168,29 @@ test("the artists played most next to the mix come first, then alphabetically, a
       .map((item) => Number(item.title?.split(" ")[1]))
       .sort(),
   ).toEqual([7, 8, 9]);
+});
+
+test("artists you never played take turns with the company, and songs or artists of other mixes stay out", () => {
+  const l = world(
+    { seed: 10, friend: 9, stranger: 9, taken: 9 },
+    {},
+    {
+      seed: [
+        ["friend", 5],
+        ["taken", 9],
+      ],
+    },
+  );
+  const songs = discoveryLane(
+    l,
+    ["seed"],
+    8,
+    4,
+    keyOf,
+    { avoid: new Set(), used: new Set(keys("friend", 0, 8)), others: new Set(["taken"]), unheard: ["stranger"] },
+    seeded("a"),
+  );
+  expect(songs.map((item) => item.artist).sort()).toEqual(["friend", "stranger", "stranger", "stranger"]);
 });
 
 test("a lane has nothing to offer when nothing is analysed and nobody was played next to the mix", () => {

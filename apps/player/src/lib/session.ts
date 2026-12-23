@@ -28,6 +28,9 @@ const RETRY_MS = [1000, 5000, 15_000, 60_000];
 const VOLUME_MS = 100;
 const VOLUME_PUBLISH_MS = 300;
 const VOLUME_HOLD_MS = 800;
+/** A device that answers a play keeps the song, however slowly it starts; one that says nothing for this long is asleep. */
+const ANSWER_MS = 3000;
+const PLAY_HOLD_MS = 5000;
 
 const CLAIM_KEY = "keep-player:device-claim:";
 const CLAIM_MS = 10_000;
@@ -152,7 +155,8 @@ function mirror(): void {
     mirrored = ids(wanted.songs);
     player.adopt(wanted.songs as Song[], 0, at);
   }
-  player.mirror(wanted.playing, at);
+  if (held && (held.playing === wanted.playing || Date.now() >= held.until)) held = null;
+  player.mirror(held ? held.playing : wanted.playing, at);
 }
 
 function startPublishing(): void {
@@ -184,21 +188,43 @@ function startPublishing(): void {
   });
   setInterval(() => player.getState().playing && publish(true), HEARTBEAT_MS);
   // A seek doesn't change the song or play state; the remotes still need the new playhead.
-  player.element().addEventListener("seeked", () => publish(true));
+  player.onSeeked(() => publish(true));
+}
+
+function answer(): void {
+  const now = snapshot();
+  if (now) send({ t: "state", state: now });
 }
 
 const command = (value: DeviceCommand) => send({ t: "command", command: value });
 
+let takeTimer: ReturnType<typeof setTimeout> | undefined;
+let taking: { playing: boolean; at: number } | null = null;
+let held: { playing: boolean; until: number } | null = null;
+
+function takeOver(playing: boolean, at: number): void {
+  if (!remoteOf()) return;
+  taking = { playing, at };
+  send({ t: "transfer", to: sessionState.get().you });
+}
+
 const REMOTE = {
   toggle: (playing: boolean) => {
-    player.mirror(playing, player.getPosition());
+    const at = player.getPosition();
+    player.mirror(playing, at);
     command({ action: "toggle", playing });
+    clearTimeout(takeTimer);
+    held = { playing, until: Date.now() + PLAY_HOLD_MS };
+    // Already on its way here: the hub drops this command, so the last press has to win on arrival.
+    if (taking) taking.playing = playing;
+    takeTimer = setTimeout(() => takeOver(playing, at), ANSWER_MS);
   },
   next: () => command({ action: "next" }),
   previous: () => command({ action: "previous" }),
   seek: (seconds: number) => command({ action: "seek", to: seconds }),
   volume: sendVolume,
   play: (songs: Song[], start: number, options: { shuffle?: boolean; source?: Q.QueueSource }) => {
+    clearTimeout(takeTimer);
     const from = Math.max(0, start - Math.floor(MAX_PLAY_SONGS / 2));
     const list = songs.slice(from, from + MAX_PLAY_SONGS);
     command({
@@ -264,26 +290,36 @@ function onMessage(message: DeviceServerMessage): void {
     case "state":
       offset = clockOffset(message.now, Date.now());
       last = { state: message.state, stamped: message.stamped };
+      clearTimeout(takeTimer);
+      if (held && !held.playing) held = null;
       mirrorVolume(message.state);
       mirror();
       return;
     case "command":
-      if (!remoteOf()) run(message.command);
+      if (remoteOf()) return;
+      run(message.command);
+      if (message.command.action === "toggle") answer();
       return;
     case "yield":
-      if (!player.element().paused) player.toggle(false);
+      // Also while nothing sounds yet: a song still downloading would start here later.
+      player.toggle(false);
       return;
     case "take": {
       offset = clockOffset(message.now, Date.now());
       player.setRemote(null);
       clearInterval(mirrorTimer);
       const wanted = message.state;
+      clearTimeout(takeTimer);
+      const taken = taking;
+      const play = taken?.playing ?? wanted?.playing === true;
+      taking = null;
+      held = null;
       if (!wanted?.songs.length) return;
-      const at = expectedPosition({ song: null, ...wanted }, message.stamped, offset, Date.now());
+      const at = taken?.at ?? expectedPosition({ song: null, ...wanted }, message.stamped, offset, Date.now());
       if (ids(wanted.songs) !== upcomingHere()) player.adopt(wanted.songs as Song[], 0, at);
       else player.seek(at);
       player.takenOverAt(at);
-      if (wanted.playing) player.toggle(true);
+      if (play) player.toggle(true);
     }
   }
 }
@@ -310,6 +346,7 @@ function connect(): void {
   };
   ws.onclose = () => {
     if (socket !== ws) return;
+    taking = null;
     socket = null;
     sessionState.set({ connected: false, devices: [] });
     applyRole();

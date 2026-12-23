@@ -8,6 +8,8 @@ const LEAD_SECONDS = 0.03;
 const RAMP_SECONDS = 0.005;
 const ARM_SECONDS = 0.6;
 const MUTE_SECONDS = 0.02;
+/** How long a play may show no movement before the output is asked to resume again, and as long again before it is rebuilt: Bluetooth takes a second or two to wake. */
+const START_CHECK_MS = 1500;
 
 // iOS mutes Web Audio while the ringer switch is on silent unless the page says it is playback (Safari 16.4+
 // `navigator.audioSession`); elsewhere there is nothing to set.
@@ -58,6 +60,8 @@ export interface MediaEvent {
   detail?: string;
 }
 
+export const isRefusal = (error: unknown) => error instanceof DOMException && error.name === "NotAllowedError";
+
 export interface DeckEvents {
   playing: () => void;
   pause: () => void;
@@ -72,6 +76,14 @@ export interface DeckEvents {
   error: () => void;
   sizing: () => void;
   failed: () => void;
+  stuck: (report: StuckReport) => void;
+  refused: (error: unknown) => void;
+}
+
+interface StuckReport {
+  what: "context" | "element";
+  fix: "resumed" | "rebuilt" | "none";
+  detail: Record<string, string | number | boolean | null>;
 }
 
 interface Deck {
@@ -87,13 +99,14 @@ interface Deck {
   sizeError: string | null;
   wantsPlay: boolean;
   start: (() => void) | null;
+  startsAt: number | null;
 }
 
 /** The levels worklet (packages/shared/src/levels-worklet.ts), served by our server: the CSP allows no blob: scripts. */
 const LEVELS_WORKLET = "/worklets/levels.js";
 
 export class Decks {
-  private readonly decks: [Deck, Deck];
+  private decks: [Deck, Deck];
   private active = 0;
   private context: AudioContext | null = null;
   private meter: { node: AudioWorkletNode; sink: GainNode } | null = null;
@@ -113,6 +126,9 @@ export class Decks {
   private parkTimer: ReturnType<typeof setTimeout> | undefined;
   private armed: Deck | null = null;
   private fadesSkips = false;
+  private startTimer: ReturnType<typeof setTimeout> | undefined;
+  private ran = false;
+  private pausedAt = 0;
 
   private readonly log: MediaEvent[] = [];
   private unsized = false;
@@ -137,6 +153,7 @@ export class Decks {
       sizeError: null,
       wantsPlay: false,
       start: null,
+      startsAt: null,
     };
     for (const name of LOGGED)
       element.addEventListener(name, () => {
@@ -250,6 +267,9 @@ export class Decks {
         this.setGain(deck, deck === this.playing ? deck.factor : 0);
         deck.element.volume = 1;
       }
+      context.onstatechange = () => {
+        if (context.state === "running") this.ran = true;
+      };
       this.context = context;
       this.master = master;
       if (this.onLevels) void this.levels(this.onLevels);
@@ -260,6 +280,89 @@ export class Decks {
       this.context = null;
     }
     void this.context?.resume();
+  }
+
+  /** WebKit can leave a context suspended, or "running" with a clock that stands still, after sleep or a lost output: `resume()` then never settles and only a new context plays. */
+  private checkStart(rebuilt = false): void {
+    clearTimeout(this.startTimer);
+    const { context } = this;
+    const deck = this.playing;
+    const from = { context: context?.currentTime ?? 0, element: deck.element.currentTime };
+    const stuck = (): StuckReport["what"] | null => {
+      if (context && context.currentTime === from.context) return this.ran ? "context" : null;
+      const starved = deck.element.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
+      return !starved && deck.element.currentTime === from.element ? "element" : null;
+    };
+    const current = () => deck === this.playing && deck.wantsPlay && !deck.sizing && !deck.element.ended && !deck.element.error;
+    const report = (what: StuckReport["what"], fix: StuckReport["fix"], state: string | null): void =>
+      this.events.stuck({
+        what,
+        fix,
+        detail: {
+          context: state,
+          ready: deck.element.readyState,
+          network: deck.element.networkState,
+          hidden: document.hidden,
+          pausedSeconds: this.pausedAt ? Math.round((performance.now() - this.pausedAt) / 1000) : null,
+        },
+      });
+    this.startTimer = setTimeout(() => {
+      if (!current()) return;
+      const what = stuck();
+      if (!what) {
+        if (context?.state === "running") this.ran = true;
+        if (deck.element.currentTime === from.element && deck.element.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) this.events.waiting();
+        return;
+      }
+      const state = context?.state ?? null;
+      if (rebuilt) return report(what, "none", state);
+      void context?.resume().catch(() => undefined);
+      void deck.element.play().catch(() => undefined);
+      this.startTimer = setTimeout(() => {
+        if (!current()) return;
+        const still = stuck();
+        report(what, still ? "rebuilt" : "resumed", state);
+        if (still) this.rebuild();
+      }, START_CHECK_MS);
+    }, START_CHECK_MS);
+  }
+
+  private rebuild(): void {
+    const old = this.decks;
+    const from = this.playing;
+    const src = from.element.getAttribute("src");
+    if (!src) return;
+    const at = from.startsAt ?? from.element.currentTime;
+    clearTimeout(this.timer);
+    clearTimeout(this.parkTimer);
+    clearTimeout(this.eqUnplug);
+    void this.context?.close().catch(() => undefined);
+    this.context = null;
+    this.master = null;
+    this.bus = null;
+    this.paths = null;
+    this.meter = null;
+    this.filters = [];
+    this.eqConnected = false;
+    this.muted = false;
+    this.armed = null;
+    this.tailUntil = 0;
+    this.active = 0;
+    this.decks = [this.createDeck(0), this.createDeck(1)];
+    const to = this.playing;
+    Object.assign(to, { songId: from.songId, factor: from.factor, object: from.object, sized: from.sized });
+    from.object = null;
+    for (const deck of old) {
+      this.release(deck);
+      deck.wantsPlay = false;
+      deck.songId = null;
+      deck.element.pause();
+      deck.element.removeAttribute("src");
+      deck.element.load();
+    }
+    to.element.src = src;
+    if (at) this.startAt(to, at);
+    void this.start(true).catch((error) => this.rejected(error));
   }
 
   private setGain(deck: Deck, value: number): void {
@@ -273,15 +376,18 @@ export class Decks {
     this.cancelStart(deck);
     const start = () => {
       deck.start = null;
+      deck.startsAt = null;
       deck.element.currentTime = at;
     };
     deck.start = start;
+    deck.startsAt = at;
     deck.element.addEventListener("loadedmetadata", start, { once: true });
   }
 
   private cancelStart(deck: Deck): void {
     if (deck.start) deck.element.removeEventListener("loadedmetadata", deck.start);
     deck.start = null;
+    deck.startsAt = null;
   }
 
   private source(deck: Deck, url: string): void {
@@ -339,7 +445,7 @@ export class Decks {
       deck.abort = null;
       element.src = deck.object;
       if (at) this.startAt(deck, at);
-      if (deck.wantsPlay && deck === this.playing) void element.play().catch((error) => this.rejected(error));
+      if (deck.wantsPlay && deck === this.playing) void this.play().catch((error) => this.rejected(error));
     } catch (error) {
       if (control.signal.aborted && (control.signal.reason as DOMException | undefined)?.name !== "TimeoutError") return;
       deck.sizing = false;
@@ -414,11 +520,12 @@ export class Decks {
   load(songId: string, url: string, requested: number, startAt: number, autoplay: boolean): void {
     const factor = finite(requested);
     clearTimeout(this.timer);
+    clearTimeout(this.startTimer);
+    this.playing.wantsPlay = false;
     this.armed = null;
     let faded = false;
     if (this.idle.songId === songId && (this.idle.element.src || this.idle.sizing) && !this.idle.element.error) {
       const from = this.playing;
-      from.wantsPlay = false;
       this.active = 1 - this.active;
       const to = this.playing;
       if (this.fadesSkips && autoplay && !from.element.paused && from.gain && to.gain && this.context) {
@@ -491,6 +598,7 @@ export class Decks {
   }
 
   private rejected(error: unknown): void {
+    if (isRefusal(error)) this.events.refused(error);
     if (error instanceof DOMException && error.name !== "NotSupportedError") return;
     if (this.playing.element.error) this.events.error();
   }
@@ -518,7 +626,11 @@ export class Decks {
     if (this.context && this.context.state !== "running") void this.context.resume().catch(() => undefined);
   }
 
-  async play(): Promise<void> {
+  play(): Promise<void> {
+    return this.start(false);
+  }
+
+  private async start(rebuilt: boolean): Promise<void> {
     this.ensureGraph();
     // Not awaited: a suspended context's resume() can stay pending until the next gesture.
     if (this.context && this.context.state !== "running") void this.context.resume().catch(() => undefined);
@@ -526,9 +638,14 @@ export class Decks {
     const deck = this.playing;
     deck.wantsPlay = true;
     if (deck.sizing) return;
+    this.checkStart(rebuilt);
     try {
       await deck.element.play();
     } catch (error) {
+      if (isRefusal(error)) {
+        deck.wantsPlay = false;
+        clearTimeout(this.startTimer);
+      }
       if (!(deck.sizing && error instanceof DOMException && error.name === "AbortError")) throw error;
     }
   }
@@ -537,6 +654,9 @@ export class Decks {
   // lag on a press of pause. `play()` brings it back.
   pause(): void {
     clearTimeout(this.timer);
+    clearTimeout(this.startTimer);
+    this.pausedAt = performance.now();
+    if (this.context?.state === "running" && this.context.currentTime > 0) this.ran = true;
     this.armed = null;
     this.playing.wantsPlay = false;
     this.parkNow();
@@ -568,6 +688,7 @@ export class Decks {
 
   stop(): void {
     clearTimeout(this.timer);
+    clearTimeout(this.startTimer);
     for (const deck of this.decks) {
       deck.element.pause();
       this.release(deck);

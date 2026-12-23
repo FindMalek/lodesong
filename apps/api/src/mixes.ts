@@ -1,12 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { normalize } from "@lodesong/shared/normalize";
 import { type Features, featuresFor } from "./audiomuse";
-import { discoveryLane, FAMILIAR_WINDOW_DAYS, familiarShare } from "./mix-discovery";
-import { ARTIST_CAP, artistPool, closest, roundRobin } from "./mix-pool";
+import { discoveryLane, FAMILIAR_WINDOW_DAYS, familiarShare, LEAST_FAMILIAR } from "./mix-discovery";
+import { ARTIST_CAP, artistFamilies, closest, roundRobin, sample, todaysArtists } from "./mix-pool";
 import { rankByTaste, type Signal } from "./mix-scoring";
 import { readPrefs } from "./prefs";
 import { listFollows, syncAutoFollows } from "./releases";
-import type { StatsSong as Song } from "./stats";
+import { genresOf, type StatsSong as Song } from "./stats";
 
 const DAY = 86_400_000;
 const WINDOW_DAYS = 90;
@@ -14,11 +14,14 @@ const MIXES = 6;
 const PER_MIX = 50;
 const MIN_PLAYS = 5;
 const SESSION_MS = 2 * 3_600_000;
-const MEMORY_DAYS = 3;
 const KEEP_DAYS = 14;
+const KNOWN_REST_DAYS = 7;
+const LEAST_REST_DAYS = 2;
+const UNHEARD_ARTISTS = 15;
 const DISCOVER_SIZE = 30;
 const DISCOVER_KNOWN = 0.6;
 const DAYLIST_SIZE = 40;
+const DAYLIST_AVOIDS_DAYS = 1;
 const RADAR_DAYS = 30;
 const RADAR_SIZE = 40;
 const ON_THIS_DAY_SPREAD = 3;
@@ -81,6 +84,7 @@ export interface Listening {
   signals: Map<string, Signal>;
   liked: Set<string>;
   sounds: Map<string, { song: Song; key: string; features: Features }[]>;
+  genres: Map<string, Set<string>>;
   familiar: number;
   now: number;
 }
@@ -170,13 +174,43 @@ export function listening(db: Database, server: string, account: string, now: nu
       }
     }
   }
-  return { plays, byArtist, counts, playedKeys, together, signals, liked, sounds, familiar: familiarShare(recent), now };
+  return {
+    plays,
+    byArtist,
+    counts,
+    playedKeys,
+    together,
+    signals,
+    liked,
+    sounds,
+    genres: genresByArtist(db, byArtist),
+    familiar: familiarShare(recent),
+    now,
+  };
 }
 
-/** Songs not in `avoid` first, best taste first in each half; the avoided ones only fill what's left, so a small library still gets a full mix. */
-function preferring(songs: Song[], avoid: Set<string>, l: Listening, random: () => number): Song[] {
-  const best = (group: Song[]) => rankByTaste(group, keyOf, l, random);
-  return [...best(songs.filter((song) => !avoid.has(keyOf(song)))), ...best(songs.filter((song) => avoid.has(keyOf(song))))];
+function genresByArtist(db: Database, byArtist: Map<string, Song[]>): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (artist: string, genre: string) => {
+    const genres = out.get(artist) ?? new Set<string>();
+    out.set(artist, genres.add(genre.toLowerCase()));
+  };
+  for (const [artist, songs] of byArtist) for (const song of songs) for (const genre of genresOf(song)) add(artist, genre);
+  // Made by the genre lookup, which is off without MusicBrainz.
+  if (db.query("select 1 from sqlite_master where name = 'artist_genres'").get())
+    for (const row of db.query<{ key: string; genres: string }, []>("select key, genres from artist_genres").all())
+      if (byArtist.has(row.key)) for (const genre of parseKeys(row.genres)) add(row.key, genre);
+  return out;
+}
+
+/** Song keys to keep away from, and the day each was last in a mix. */
+type Avoid = Map<string, number>;
+
+interface BlendOptions {
+  avoid?: Avoid;
+  used?: Set<string>;
+  lane?: { day: number; unheard: string[]; others: Set<string> };
+  reserve?: string[];
 }
 
 export function blend(
@@ -184,27 +218,101 @@ export function blend(
   artists: string[],
   size: number,
   random: () => number,
-  avoid: Set<string> = new Set(),
-  lane = false,
+  { avoid = new Map(), used = new Set(), lane, reserve = [] }: BlendOptions = {},
 ): Song[] {
-  const queues = (played: boolean) =>
-    artists.map((artist) =>
-      preferring(
-        (l.byArtist.get(artist) ?? []).filter((song) => l.playedKeys.has(keyOf(song)) === played),
-        avoid,
+  const queues = (wanted: (key: string) => boolean, from = artists) =>
+    from.map((artist) =>
+      rankByTaste(
+        (l.byArtist.get(artist) ?? []).filter((song) => {
+          const key = keyOf(song);
+          return !used.has(key) && !avoid.has(key) && wanted(key);
+        }),
+        keyOf,
         l,
         random,
       ),
     );
-  const [known, unknown] = [queues(true), queues(false)];
+  const longestAgo = (wanted: (key: string) => boolean, from: string[], count: number) =>
+    from
+      .flatMap((artist) => l.byArtist.get(artist) ?? [])
+      .map((song) => ({ song, key: keyOf(song), order: random() }))
+      .filter(({ key }) => avoid.has(key) && !used.has(key) && wanted(key))
+      .sort((a, b) => (avoid.get(a.key) ?? 0) - (avoid.get(b.key) ?? 0) || a.order - b.order)
+      .slice(0, Math.max(count, 0))
+      .map((entry) => entry.song);
+  const unknown = queues((key) => !l.playedKeys.has(key));
   const cap = Math.ceil(size * ARTIST_CAP);
   const taken = artists.map(() => 0);
+  const isKnown = (key: string) => l.playedKeys.has(key);
+  const known = queues(isKnown);
+  const artistOf = (song: Song) => normalize(song.artist ?? "");
+  const perArtist = (songs: Song[]) => {
+    const by = new Map<string, number>();
+    for (const song of songs) by.set(artistOf(song), (by.get(artistOf(song)) ?? 0) + 1);
+    return by;
+  };
+  const pushCapped = (into: Song[], from: Song[], count: number) => {
+    const by = perArtist(into);
+    const until = into.length + count;
+    for (const song of from) {
+      if (into.length >= until) break;
+      const n = by.get(artistOf(song)) ?? 0;
+      if (n >= cap) continue;
+      by.set(artistOf(song), n + 1);
+      into.push(song);
+    }
+  };
   const familiar = roundRobin(known, Math.round(size * l.familiar), cap, taken);
-  const found = lane ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, avoid, random) : [];
+  if (lane) {
+    const wants = Math.round(size * l.familiar) - familiar.length;
+    const resting = longestAgo(isKnown, artists, Infinity);
+    const relatives = queues(isKnown, shuffle(reserve, random));
+    familiar.push(...roundRobin(relatives, Math.min(wants, resting.length), cap, []));
+    const rested = resting.filter((song) => (avoid.get(keyOf(song)) ?? 0) <= lane.day - LEAST_REST_DAYS);
+    pushCapped(familiar, rested, Math.round(size * LEAST_FAMILIAR) - familiar.length);
+    const by = perArtist(familiar);
+    for (const [index, artist] of artists.entries()) taken[index] = by.get(artist) ?? 0;
+  }
+  const found = lane
+    ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, { avoid, used, ...lane, had: perArtist(familiar) }, random)
+    : [];
   const fresh = roundRobin(unknown, size - familiar.length - found.length, cap, taken);
-  const rest = size - familiar.length - found.length - fresh.length;
-  const topUp = [...roundRobin(unknown, rest, Infinity, taken), ...roundRobin(known, rest, Infinity, taken)].slice(0, Math.max(rest, 0));
-  return shuffle([...familiar, ...found, ...fresh, ...topUp], random);
+  const picked = [...familiar, ...found, ...fresh];
+  const fill = (queue: Song[][], limit: number) => picked.push(...roundRobin(queue, size - picked.length, limit, taken));
+  fill(known, cap);
+  if (picked.length < size && reserve.length) {
+    const have = new Set(picked.map(keyOf));
+    const by = perArtist(picked);
+    const rest = shuffle(reserve, random);
+    const extra = queues((key) => !have.has(key), rest);
+    picked.push(
+      ...roundRobin(
+        extra,
+        size - picked.length,
+        cap,
+        rest.map((artist) => by.get(artist) ?? 0),
+      ),
+    );
+  }
+  if (lane) {
+    const have = new Set(picked.map(keyOf));
+    const back = longestAgo(
+      (key) => !have.has(key) && (avoid.get(key) ?? 0) <= lane.day - LEAST_REST_DAYS,
+      [...artists, ...reserve],
+      Infinity,
+    );
+    pushCapped(picked, back, size - picked.length);
+  }
+  fill(unknown, Infinity);
+  fill(known, Infinity);
+  const have = new Set(picked.map(keyOf));
+  const rest = queues((key) => !have.has(key), reserve);
+  for (const song of roundRobin(rest, size - picked.length, Infinity, [])) {
+    have.add(keyOf(song));
+    picked.push(song);
+  }
+  picked.push(...longestAgo((key) => !have.has(key), [...artists, ...reserve], size - picked.length));
+  return shuffle(picked, random);
 }
 
 const artistNames = (l: Listening, artists: string[]) =>
@@ -267,13 +375,19 @@ function remember(db: Database, account: string, day: number, mixes: Mix[]): voi
   })();
 }
 
+function heardInMixes(db: Database, account: string, from: number, to: number): Avoid {
+  const heard: Avoid = new Map();
+  for (const row of remembered(db, account, from, to)) for (const key of row.keys) heard.set(key, Math.max(heard.get(key) ?? 0, row.day));
+  return heard;
+}
+
 /** The artists you play most, reshuffled a little each week so the six mixes aren't always the same six. */
 function seedsFor(l: Listening, account: string, day: number): string[] {
   const week = Math.floor((day + 3) / 7);
   return [...l.counts.entries()]
     .filter(([artist, n]) => n >= MIN_PLAYS && l.byArtist.has(artist))
     .sort((a, b) => b[1] - a[1])
-    .map(([artist, n]) => ({ artist, score: n * (0.5 + seeded(`${account}:seed:${week}:${artist}`)()) }))
+    .map(([artist, n]) => ({ artist, score: Math.sqrt(n) * (0.5 + seeded(`${account}:seed:${week}:${artist}`)()) }))
     .sort((a, b) => b.score - a.score)
     .map((item) => item.artist);
 }
@@ -296,21 +410,39 @@ function fromStored(l: Listening, rows: Stored[]): Mix[] {
 function daily(db: Database, l: Listening, account: string, day: number, keep = true): Mix[] {
   const stored = fromStored(l, remembered(db, account, day, day));
   if (stored.length >= MIXES) return stored;
-  const avoid = new Set(remembered(db, account, day - MEMORY_DAYS, day - 1).flatMap((row) => row.keys));
-  const used = new Set<string>();
-  const mixes: Mix[] = [];
+  const avoid = heardInMixes(db, account, day - KEEP_DAYS, day - 1);
+  for (const [key, last] of avoid) if (l.playedKeys.has(key) && last < day - KNOWN_REST_DAYS) avoid.delete(key);
+  const around = new Set<string>();
+  const seeds: string[] = [];
   for (const seed of seedsFor(l, account, day)) {
-    if (mixes.length === MIXES) break;
-    if (used.has(seed)) continue;
-    for (const artist of [seed, ...closest(l, seed)]) used.add(artist);
-    const artists = artistPool(l, seed);
-    mixes.push({
-      id: `daily-${mixes.length + 1}`,
-      name: `daily mix ${mixes.length + 1}`,
-      description: artistNames(l, artists),
-      songs: blend(l, artists, PER_MIX, seeded(`${account}:${day}:${seed}`), avoid, true),
-    });
+    if (seeds.length === MIXES) break;
+    if (around.has(seed)) continue;
+    for (const artist of [seed, ...closest(l, seed)]) around.add(artist);
+    seeds.push(seed);
   }
+  const families = artistFamilies(l, seeds, (artist) => Number(Bun.hash.crc32(`${account}:${day}:${artist}`)));
+  const used = new Set<string>();
+  const strangers = new Set<string>();
+  const mixes = families.map((family, index): Mix => {
+    const random = seeded(`${account}:${day}:${family.seed}`);
+    const artists = todaysArtists(family, random);
+    const others = new Set([
+      ...strangers,
+      ...families.filter((other) => other !== family).flatMap((other) => [other.seed, ...other.played, ...other.unheard]),
+    ]);
+    const inToday = new Set(artists);
+    const songs = blend(l, artists, PER_MIX, random, {
+      reserve: [...family.played, ...family.unheard].filter((artist) => !inToday.has(artist)),
+      avoid,
+      used,
+      lane: { day, unheard: sample(family.unheard, UNHEARD_ARTISTS, random), others },
+    });
+    for (const song of songs) {
+      used.add(keyOf(song));
+      strangers.add(normalize(song.artist ?? ""));
+    }
+    return { id: `daily-${index + 1}`, name: `daily mix ${index + 1}`, description: artistNames(l, artists), songs };
+  });
   if (stored.length >= mixes.length) return stored;
   if (keep) remember(db, account, day, mixes);
   return fromStored(
@@ -394,7 +526,7 @@ function onThisDay(db: Database, l: Listening, account: string, now: number): Mi
   return { id: "on-this-day", name: "on this day", description: `what you played around ${date} last year`, songs };
 }
 
-function daylist(l: Listening, account: string, day: number, slot: Slot, tzMinutes: number): Mix | null {
+function daylist(db: Database, l: Listening, account: string, day: number, slot: Slot, tzMinutes: number, today: Mix[]): Mix | null {
   const counts = new Map<string, number>();
   for (const play of l.plays) {
     if (!play.song.artist) continue;
@@ -409,7 +541,10 @@ function daylist(l: Listening, account: string, day: number, slot: Slot, tzMinut
     .slice(0, 6)
     .map(([artist]) => artist);
   if (!artists.length) return null;
-  const songs = blend(l, artists, DAYLIST_SIZE, seeded(`${account}:${day}:${slot}`));
+  const avoid = heardInMixes(db, account, day - DAYLIST_AVOIDS_DAYS, day);
+  for (const mix of today) for (const song of mix.songs) avoid.set(keyOf(song), day);
+  for (const key of l.liked) avoid.delete(key);
+  const songs = blend(l, artists, DAYLIST_SIZE, seeded(`${account}:${day}:${slot}`), { avoid });
   return { id: "daylist", name: "daylist", description: `${WEEKDAYS[weekdayOf(day)]} ${slot}: ${artistNames(l, artists)}`, songs };
 }
 
@@ -427,12 +562,13 @@ export function madeForYou(
   if (!l) return [];
   // The radar follows who you follow, auto-follows included, so they must be current before it is built.
   syncAutoFollows(db, account, now);
+  const today = daily(db, l, account, day, liked !== null);
   return [
-    ...daily(db, l, account, day, liked !== null),
+    ...today,
     discover(l, account, lastFriday(day), boosted),
     releaseRadar(db, l, account, now),
     onThisDay(db, l, account, now),
-    daylist(l, account, day, slotOf(hour), tzMinutes),
+    daylist(db, l, account, day, slotOf(hour), tzMinutes, today),
   ].filter((mix): mix is Mix => mix !== null);
 }
 

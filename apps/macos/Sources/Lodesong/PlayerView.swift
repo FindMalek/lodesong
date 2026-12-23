@@ -25,6 +25,8 @@ import WebKit
             config.websiteDataStore.proxyConfigurations = [proxy]
         }
         config.mediaTypesRequiringUserActionForPlayback = []
+        // The default suspends a hidden page seconds after a pause, and a media key sent to a suspended page is lost.
+        config.preferences.inactiveSchedulingPolicy = .none
         // The player names this device "the desktop app" in its device picker.
         config.applicationNameForUserAgent = "lodesong-desktop"
         config.userContentController = WKUserContentController()

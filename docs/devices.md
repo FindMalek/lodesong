@@ -15,6 +15,8 @@ Connect. One of them plays; the others are remotes.
   controls while another device plays.
 - Remotes don't count plays, scrobble or show the old "continue from your other browser" offer, so nothing is counted
   twice.
+- **Play or pause that nobody answers** within three seconds (the playing device fell asleep but is still connected)
+  happens on the device where you pressed it, from that spot.
 - A device that drops (a laptop closing) leaves the session paused where it was; any device picks it up.
 
 It is per account and needs nothing set up. `ONE_SESSION=off` on the server goes back to every tab playing on its own
