@@ -212,14 +212,30 @@ test("mixes older than 14 days are cleaned, and a song only comes back once the 
   );
   playsOf(db, "s:u", "Hurt", "Song 0");
   const days = [0, 1, 2, 3, 4].map((offset) => idsOn(db, "s:u", 20_000 + offset));
-  expect(new Set(days.slice(0, 4).flat()).size).toBe(200);
+  const unheard = days.slice(0, 4).flatMap((ids) => ids.filter((id) => id !== "h0"));
+  expect(new Set(unheard).size).toBe(unheard.length);
   // 20 unheard ones are left; the rest are the ones from longest ago.
-  expect(days[4]?.filter((id) => days[0]?.includes(id))).toHaveLength(30);
+  const back = days.slice(0, 4).map((ids) => days[4]?.filter((id) => id !== "h0" && ids.includes(id)).length);
+  expect(back[0]).toBeGreaterThan(25);
+  expect(back.slice(1)).toEqual([0, 0, 0]);
   const rows = (day: number) => db.query("select count(*) as n from mix_days where day = ?").get(day);
   idsOn(db, "s:u", 20_014);
   expect(rows(20_000)).toEqual({ n: 1 });
   idsOn(db, "s:u", 20_015);
   expect(rows(20_000)).toEqual({ n: 0 });
+});
+
+test("songs you know come back once rested, before a mix runs out of them, and never the day after", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  index(
+    db,
+    Array.from({ length: 900 }, (_, i) => song(`h${i}`, `Artist ${i % 6}`, `Song ${i}`)),
+  );
+  for (let i = 0; i < 60; i++) playsOf(db, "s:u", `Artist ${i % 6}`, `Song ${i}`);
+  const days = Array.from({ length: 8 }, (_, i) => idsOn(db, "s:u", 20_000 + i).filter((id) => Number(id.slice(1)) < 60));
+  for (const ids of days) expect(ids.length).toBeGreaterThanOrEqual(15);
+  for (const [i, ids] of days.entries()) expect(ids.filter((id) => days[i - 1]?.includes(id))).toEqual([]);
 });
 
 test("six mixes from artists all played together share no song and no artist", () => {

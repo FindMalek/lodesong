@@ -60,6 +60,8 @@ export interface MediaEvent {
   detail?: string;
 }
 
+const isRefusal = (error: unknown) => error instanceof DOMException && error.name === "NotAllowedError";
+
 export interface DeckEvents {
   playing: () => void;
   pause: () => void;
@@ -75,6 +77,7 @@ export interface DeckEvents {
   sizing: () => void;
   failed: () => void;
   stuck: (report: StuckReport) => void;
+  refused: (error: unknown) => void;
 }
 
 interface StuckReport {
@@ -96,6 +99,7 @@ interface Deck {
   sizeError: string | null;
   wantsPlay: boolean;
   start: (() => void) | null;
+  startsAt: number | null;
 }
 
 /** The levels worklet (packages/shared/src/levels-worklet.ts), served by our server: the CSP allows no blob: scripts. */
@@ -149,6 +153,7 @@ export class Decks {
       sizeError: null,
       wantsPlay: false,
       start: null,
+      startsAt: null,
     };
     for (const name of LOGGED)
       element.addEventListener(name, () => {
@@ -325,7 +330,7 @@ export class Decks {
     const from = this.playing;
     const src = from.element.getAttribute("src");
     if (!src) return;
-    const at = from.element.currentTime;
+    const at = from.startsAt ?? from.element.currentTime;
     clearTimeout(this.timer);
     clearTimeout(this.parkTimer);
     clearTimeout(this.eqUnplug);
@@ -355,7 +360,7 @@ export class Decks {
     }
     to.element.src = src;
     if (at) this.startAt(to, at);
-    void this.start(true).catch((error) => this.rejected(error));
+    void this.start(true).catch((error) => (isRefusal(error) ? this.events.refused(error) : this.rejected(error)));
   }
 
   private setGain(deck: Deck, value: number): void {
@@ -369,15 +374,18 @@ export class Decks {
     this.cancelStart(deck);
     const start = () => {
       deck.start = null;
+      deck.startsAt = null;
       deck.element.currentTime = at;
     };
     deck.start = start;
+    deck.startsAt = at;
     deck.element.addEventListener("loadedmetadata", start, { once: true });
   }
 
   private cancelStart(deck: Deck): void {
     if (deck.start) deck.element.removeEventListener("loadedmetadata", deck.start);
     deck.start = null;
+    deck.startsAt = null;
   }
 
   private source(deck: Deck, url: string): void {
@@ -630,6 +638,10 @@ export class Decks {
     try {
       await deck.element.play();
     } catch (error) {
+      if (isRefusal(error)) {
+        deck.wantsPlay = false;
+        clearTimeout(this.startTimer);
+      }
       if (!(deck.sizing && error instanceof DOMException && error.name === "AbortError")) throw error;
     }
   }

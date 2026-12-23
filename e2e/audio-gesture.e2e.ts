@@ -176,3 +176,38 @@ test("play after a pause gets sound back when the audio context never resumes", 
   await expect.poll(() => outputLevel(page), { timeout: SLOW }).toBeGreaterThan(AUDIBLE);
   expect(await page.evaluate(() => (window as unknown as { __reports: string[] }).__reports)).toContain("playback stuck: context, rebuilt");
 });
+
+test("a play the browser refuses is left alone: no repair, no report, and the next tap plays", async ({ page, signedIn }) => {
+  await tapOutput(page);
+  await page.addInitScript(() => {
+    const seen = { refuse: false, reports: [] as string[] };
+    (window as unknown as { __seen: typeof seen }).__seen = seen;
+    const send = window.fetch;
+    window.fetch = Object.assign((...args: Parameters<typeof fetch>) => {
+      if (args[0] === "/api/diagnostics") seen.reports.push(JSON.parse(String(args[1]?.body)).message);
+      return send(...args);
+    }, send);
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      return seen.refuse ? Promise.reject(new DOMException("no gesture", "NotAllowedError")) : play.call(this);
+    };
+  });
+  const refuse = (on: boolean) =>
+    page.evaluate((value) => {
+      (window as unknown as { __seen: { refuse: boolean } }).__seen.refuse = value;
+    }, on);
+  await signedIn.goto("/album/al-3");
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  await expect.poll(() => outputLevel(page), { timeout: SLOW }).toBeGreaterThan(AUDIBLE);
+  await bar(page).getByRole("button", { name: "pause" }).click();
+  await refuse(true);
+  await bar(page).getByRole("button", { name: "play", exact: true }).click();
+  await page.waitForTimeout(4000);
+  expect(await outputStates(page)).toEqual(["running"]);
+  expect(await page.evaluate(() => (window as unknown as { __seen: { reports: string[] } }).__seen.reports)).toEqual([
+    "play refused: NotAllowedError",
+  ]);
+  await refuse(false);
+  await bar(page).getByRole("button", { name: "play", exact: true }).click();
+  await expect.poll(() => outputLevel(page), { timeout: SLOW }).toBeGreaterThan(AUDIBLE);
+});
