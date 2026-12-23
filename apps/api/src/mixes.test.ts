@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { openLibraryDb } from "./db";
 import { recordPlay } from "./history";
+import { isMadeForYou } from "./made-for-you";
 import { dailyMixes, keyOf, listening, madeForYou, mixesVersion, nearToday } from "./mixes";
 import { changeSong } from "./prefs";
 import { setFollow } from "./releases";
@@ -846,4 +847,37 @@ test("release radar follows an artist you play often without you following them 
   playsOf(db, "s:u", "Hurt", "Played");
   const mixes = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW);
   expect(mixes.find((mix) => mix.id === "release-radar")?.songs.map((item) => item.id)).toEqual(["n"]);
+});
+
+test("a song on trial is in fresh finds and in one daily mix on one day, near what led to it, and in no other mix", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  const artists = Array.from({ length: 40 }, (_, i) => `Artist ${i}`);
+  songsOf(db, artists, 20);
+  for (let i = 0; i < 6; i++) heard(db, "s:u", artists, 1, i);
+  index(
+    db,
+    ["n1", "n2", "n3"].map((id) => song(id, `New ${id}`, id)),
+  );
+  const fetched = (id: string, account: string, state: string) =>
+    db.run(
+      `insert into fetched_songs (key, account, artist, title, near, input, song_id, state, landed, checked)
+       values ('${id}', '${account}', '', '', 'artist 3', '', '${id}', '${state}', 1, ${NOW})`,
+    );
+  fetched("n1", "s:u", "trial");
+  fetched("n2", "s:other", "trial");
+  fetched("n3", "s:u", "gone");
+  const on = (day: number) => madeForYou(db, "s", "s:u", { day, hour: 9, tzMinutes: 0 }, NOW);
+  const holding = (mixes: ReturnType<typeof on>, id: string) => mixes.filter((mix) => mix.songs.some((item) => item.id === id));
+  const first = on(20_000);
+  const [home, finds] = holding(first, "n1");
+  expect(home?.id).toMatch(/^daily-/);
+  expect(home?.songs).toHaveLength(50);
+  expect(finds?.id).toBe("fresh-finds");
+  expect(holding(first, "n1")).toHaveLength(2);
+  expect(holding(first, "n2")).toEqual([]);
+  expect(holding(first, "n3")).toEqual([]);
+  expect(on(20_000).map((mix) => mix.songs)).toEqual(first.map((mix) => mix.songs));
+  expect(holding(on(20_001), "n1").map((mix) => mix.id)).toEqual(["fresh-finds"]);
+  for (const mix of first.filter((item) => !item.id.startsWith("mood"))) expect(isMadeForYou(mix.name)).toBe(true);
 });

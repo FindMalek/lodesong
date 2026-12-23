@@ -10,6 +10,7 @@ playlists, so your phone and every other Subsonic app have them too.
 | **daily mix 1–6** | each starts from an artist you play a lot and gathers a family around it: the artists you play closest to it (within two hours), the ones next to those, and artists who share its genres. The six take turns choosing, so no artist belongs to two families, and no song is in two mixes on one day. Each day a mix plays up to 15 artists of its family, a different cast every time. Songs go in turns, one artist after another, and no artist takes more than a fifth unless nothing else is left. Within an artist, songs you liked in navidrome or replay come first, songs you often skip sink (a single skip barely counts), and songs you haven't heard in a while come before ones you just played. A star added later counts from tomorrow, and if navidrome doesn't answer within two seconds the mix is made without likes and made again with them on the next visit. Between 40% and 85% are songs you have played: the more you replay the same songs over the last 30 days the more (five plays of one song count at most). Half of the rest is a discovery lane of songs you never played by artists outside the mix: artists you never played who share its genres, in turns with the ones you play next to it, or, once [AudioMuse-AI](configuration.md) has analysed the library, the songs that sound closest to the mix among all your artists (songs you skipped are left out, ones you liked count as a little closer, and where only part of the library is analysed the others fill the rest) | every day at your midnight, and the same all day on every device. A song you know rests a week before it comes back and one you never played rests two, unless your library is too small to fill the mix; the artists they start from rotate each week |
 | **discover weekly** | 30 songs you own and never played: most by artists you play (the ones you play most count most, and artists you follow with a new release come first), the rest by artists you've never played | every Friday |
 | **daylist** | what you tend to play at this time of day, plus songs by the same artists you haven't; songs go in turns, and no artist takes more than a fifth unless nothing else is left; likes count here too, and a new star shows within ten minutes; it stays off the songs in today's and yesterday's daily mixes while there are others | morning, afternoon, evening, night |
+| **fresh finds** | with `FRESH_MUSIC=on`: the new songs fetched for you that are on trial ([below](#fresh-finds)) | twice a week |
 | **release radar** | songs added to your library in the last month by artists you follow (auto-follow needs three plays in 90 days), newest first | as songs arrive |
 | **on this day** | what you played around this date a year ago, most played first | every day |
 | **focus mix, late night mix, energy mix** | with `GROQ_API_KEY`: Groq sorts the artists you play into moods once a week (one call, cached), and each mix is a fresh blend of their songs every day, in turns, no artist over a fifth | every day |
@@ -36,7 +37,26 @@ good (an unfollowed artist isn't followed automatically again). New songs from t
 match on MusicBrainz; when two artists share a name, none is picked.
 
 Without [Lyterion](lyterion.md#new-releases) this is a list. With it, **get it** on a release on home hands it over (admins),
-and `RELEASES_AUTO_GET=on` does so for every new release on its own. `MUSICBRAINZ_URL` empty turns all of it off.
+and `RELEASES_AUTO_GET=on` does so for every new release on its own (off while `FRESH_MUSIC` is on). `MUSICBRAINZ_URL` empty turns all of it off.
+
+## Fresh finds
+
+With [Lyterion](lyterion.md) and `FRESH_MUSIC=on`, lodesong brings in about twelve songs a week you don't have, six at a
+time, for each admin: up to three from new releases by artists you follow, the rest a popular song each by artists close
+to the ones you play. Artist names, and the titles of new releases, are looked up on [Deezer](https://www.deezer.com) for that; nothing else leaves your server.
+No more than 18 wait for a verdict at once.
+
+They are in the **fresh finds** mix, and each slips into one daily mix on one day (two a day at most). No other mix plays them.
+
+- **Keep one**: like it or its album, rate it 4 or 5, put it in a playlist, or note a moment on it. From then on it is an
+  ordinary song in your library, for good, also if you take the like away later.
+- **Do nothing** and it is removed a week after it first showed on your home, so a holiday costs you nothing.
+
+Only songs fetched this way can ever be removed. The likes and playlists of everyone signed in count, and anyone who
+listened since the song came. If one of them can't be read, nothing is removed and fresh finds says why. Playlists
+lodesong saves itself (the mixes on this page) and smart playlists don't count as keeping. Someone who only uses
+another Subsonic app and never signed in here isn't seen, so sign them in once. A removed song stays in
+`lyterion/.removed` in your music folder for 30 days, in case you want it back.
 
 ## Playlists from a prompt
 

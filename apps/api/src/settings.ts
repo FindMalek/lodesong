@@ -109,6 +109,12 @@ const SETTINGS = [
       "`on`: with Lyterion set up, new releases by followed artists are handed to it on their own (at most ten a week). `off`: they are only listed, and **get it** on a release hands that one over.",
   },
   {
+    name: "FRESH_MUSIC",
+    fallback: "off",
+    description:
+      "`on`: with Lyterion set up, about twelve new songs a week are fetched for each admin (new releases by followed artists, and artists like the ones they play, looked up on Deezer by artist name). They show in **fresh finds** and once in a daily mix, and a week later the ones nobody liked, rated or put in a playlist are removed again. Replaces `RELEASES_AUTO_GET`. See [mixes](mixes.md#fresh-finds).",
+  },
+  {
     name: "GROQ_API_KEY",
     fallback: "",
     description:
@@ -233,6 +239,7 @@ export interface Config {
   lyterion: { url: string; token: string } | null;
   musicbrainzUrl: string;
   releasesAutoGet: boolean;
+  freshMusic: boolean;
   audiomuseUrl: string | null;
   indexUser: string | undefined;
   indexPassword: string | undefined;
@@ -370,6 +377,7 @@ export function readConfig(env: Env): { config: Config; errors: string[] } {
     lyterion: lyterionUrl && lyterionToken ? { url: lyterionUrl, token: lyterionToken } : null,
     musicbrainzUrl,
     releasesAutoGet: flag("RELEASES_AUTO_GET", ["on"], ["off"]),
+    freshMusic: flag("FRESH_MUSIC", ["on"], ["off"]),
     audiomuseUrl: audiomuseUrl || null,
     indexUser,
     indexPassword,

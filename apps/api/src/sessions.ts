@@ -152,9 +152,17 @@ export class SessionStore {
     return { user: row.user, token, salt };
   }
 
+  accounts(): string[] {
+    return this.active("select distinct server, user from sessions where seen > ?");
+  }
+
   adminAccounts(): string[] {
+    return this.active("select distinct server, user from sessions where admin = 1 and seen > ?");
+  }
+
+  private active(query: string): string[] {
     return this.db
-      .query<{ server: string; user: string }, [number]>("select distinct server, user from sessions where admin = 1 and seen > ?")
+      .query<{ server: string; user: string }, [number]>(query)
       .all(this.now() - this.idleMs)
       .map((row) => `${row.server}:${row.user}`);
   }

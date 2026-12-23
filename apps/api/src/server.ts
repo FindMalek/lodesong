@@ -11,12 +11,15 @@ import { config } from "./config";
 import { CoverCache } from "./covers";
 import { createCspReporter } from "./csp-report";
 import { openLibraryDb } from "./db";
+import { Deezer } from "./deezer";
 import { DeviceHub } from "./devices";
 import { FollowSync } from "./follow-sync";
 import { font } from "./fonts";
+import { FreshMusic } from "./fresh-music";
 import { HealthCheck, UpdateCheck, VERSION } from "./health";
 import { LrcWriter } from "./lrc-writer";
 import { LyricsService } from "./lyrics";
+import { LyterionTrials } from "./lyterion-trials";
 import { Metrics, queueDepth } from "./metrics";
 import type { ShareKind } from "./og";
 import { pwaRoutes } from "./pwa";
@@ -97,11 +100,21 @@ const musicbrainz = config.musicbrainzUrl ? new MusicBrainz(config.musicbrainzUr
 const artistGenres = musicbrainz ? new ArtistGenres(library, musicbrainz) : null;
 const releases = musicbrainz
   ? new ReleaseWatch(library, musicbrainz, {
-      autoGet: config.releasesAutoGet,
+      autoGet: config.releasesAutoGet && !config.freshMusic,
       handOff: config.lyterion ? lyterionHandOff(config.lyterion) : null,
     })
   : null;
 releases?.start();
+if (config.freshMusic && config.lyterion && !config.publicDemo)
+  new FreshMusic({
+    db: library,
+    upstreams: config.upstreams,
+    deezer: new Deezer(),
+    trials: new LyterionTrials(config.lyterion),
+    admins: () => sessions.adminAccounts(),
+    accounts: () => sessions.accounts(),
+    credentials: (server, user) => sessions.credentials(server, user),
+  }).start();
 const followSync = config.lyterion ? new FollowSync(library, config.lyterion, () => sessions.adminAccounts()) : null;
 followSync?.start();
 const covers = new CoverCache(join(config.dataDir, "covers"), config.coverCacheMb * 1024 * 1024);
