@@ -292,3 +292,16 @@ test("a pause ends once everybody can be read again, even with a song navidrome 
   expect(pausedReason(db)).toBeNull();
   expect(removed).toEqual([]);
 });
+
+test("a song lyterion has no answer for doesn't make every pass a full one", async () => {
+  const { db, music } = setup({ u: {} });
+  onTrial(db);
+  let asked = 0;
+  (music as unknown as { deps: { trials: LyterionTrials } }).deps.trials.status = async () => {
+    asked++;
+    return { status: "working" };
+  };
+  await music.tick(NOW);
+  await music.tick(NOW + 10 * 60_000);
+  expect(asked).toBe(1);
+});

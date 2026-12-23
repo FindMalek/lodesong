@@ -97,13 +97,14 @@ export class FreshMusic {
     const all = this.finds("trial");
     // All together, so what one pass finds in the way is the whole reason, and a later pass clears it.
     if (!all.some((find) => now - find.checked >= CHECK_EVERY_MS)) return;
+    for (const find of all) this.set(find.key, { checked: now });
     const byServer = Map.groupBy(all, (find) => split(find.account)[0]);
     const reasons: string[] = [];
     for (const [server, finds] of byServer) {
       const open: Find[] = [];
       for (const find of finds) {
         const status = await this.deps.trials.status(find.recording_id ?? "");
-        if (status?.status === "gone") this.set(find.key, { state: "gone", checked: now });
+        if (status?.status === "gone") this.set(find.key, { state: "gone" });
         // The id is read again each time: a better copy of the song can have replaced the file.
         else if (status?.status === "placed" && status.songId) open.push({ ...find, song_id: status.songId });
       }
@@ -111,7 +112,7 @@ export class FreshMusic {
       const { wanted, unread, checked, paused } = await this.wanted(server, open);
       let reason = paused;
       for (const find of open) {
-        this.set(find.key, { song_id: find.song_id, checked: now });
+        this.set(find.key, { song_id: find.song_id });
         const recording = find.recording_id as string;
         const song = find.song_id as string;
         if (wanted.has(song)) {
