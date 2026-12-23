@@ -136,3 +136,43 @@ test.describe("output device", () => {
     await expect.poll(() => outputLevel(page), { timeout: SLOW }).toBeGreaterThan(AUDIBLE);
   });
 });
+
+test("play after a pause gets sound back when the audio context never resumes", async ({ page, signedIn }) => {
+  await tapOutput(page);
+  await nativeBridge(page);
+  await page.addInitScript(() => {
+    // Read in the page: WebKit doesn't show Playwright a `keepalive` request.
+    const reports: string[] = [];
+    const send = window.fetch;
+    window.fetch = Object.assign((...args: Parameters<typeof fetch>) => {
+      if (args[0] === "/api/diagnostics") reports.push(JSON.parse(String(args[1]?.body)).message);
+      return send(...args);
+    }, send);
+    (window as unknown as { __reports: string[] }).__reports = reports;
+    const contexts: AudioContext[] = [];
+    const Native = window.AudioContext;
+    window.AudioContext = class extends Native {
+      constructor(options?: AudioContextOptions) {
+        super(options);
+        contexts.push(this);
+      }
+    };
+    (window as unknown as { __hang: () => Promise<unknown> }).__hang = () =>
+      Promise.all(
+        contexts.map((context) => {
+          context.resume = () => new Promise(() => undefined);
+          return context.suspend();
+        }),
+      );
+  });
+  await signedIn.goto("/album/al-3");
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  await expect.poll(() => outputLevel(page), { timeout: SLOW }).toBeGreaterThan(AUDIBLE);
+  await bar(page).getByRole("button", { name: "pause" }).click();
+  await page.evaluate(() => (window as unknown as { __hang: () => Promise<unknown> }).__hang());
+  await expect.poll(() => outputStates(page)).toEqual(["suspended"]);
+  await keepNative(page, "play");
+  await expect.poll(() => outputStates(page), { timeout: SLOW }).toEqual(["closed", "running"]);
+  await expect.poll(() => outputLevel(page), { timeout: SLOW }).toBeGreaterThan(AUDIBLE);
+  expect(await page.evaluate(() => (window as unknown as { __reports: string[] }).__reports)).toContain("playback stuck: context, rebuilt");
+});

@@ -3,6 +3,7 @@ import type { FrameSource } from "./audio/types";
 import { fadeBetween } from "./crossfade";
 import { Decks } from "./decks";
 import { fromDb, replayGainFactor } from "./eq";
+import { report } from "./error-report";
 import { notify } from "./notify";
 import { controlled, dropPrecache, isCached, onCacheChange, pausePrecache, precache } from "./offline";
 import { isHidden, songPref } from "./prefs";
@@ -71,6 +72,7 @@ let state: PlayerState = {
   sleep: null,
 };
 const listeners = new Set<() => void>();
+const seekListeners = new Set<() => void>();
 
 let scrobbled = false;
 
@@ -247,6 +249,7 @@ const decks = new Decks({
   seeked: (seconds) => {
     setPosition(seconds);
     updatePositionState();
+    for (const listener of seekListeners) listener();
   },
   ended: onEnded,
   handover: () => {
@@ -256,6 +259,7 @@ const decks = new Decks({
   error: () => void onMediaError(),
   sizing: () => set({ buffering: true }),
   failed: () => recover(),
+  stuck: ({ what, fix, detail }) => report(`playback stuck: ${what}, ${fix}`, detail),
 });
 
 // Safari only lets audio start inside a tap or key press: unlock the engine on those, so the first play (which may
@@ -485,7 +489,14 @@ function load(autoplay: boolean, startAt = 0): void {
     updateMediaSession();
   }
   setPosition(from);
-  if (autoplay) void decks.play().catch(() => set({ playing: false, buffering: false }));
+  if (autoplay) void decks.play().catch(refused);
+}
+
+function refused(error: unknown): void {
+  set({ playing: false, buffering: false });
+  const name = error instanceof Error ? error.name : String(error);
+  const superseded = name === "AbortError";
+  if (!superseded) report(`play refused: ${name}`, { hidden: document.hidden });
 }
 
 function advance(queue: Q.Queue, startAt = 0): void {
@@ -694,7 +705,7 @@ export const player = {
       decks.pause();
       set({ playing: false });
     } else if (!element.src) load(true, position);
-    else void decks.play().catch(() => set({ playing: false }));
+    else void decks.play().catch(refused);
   },
   next(): void {
     if (remote) remote.next();
@@ -831,6 +842,9 @@ export const player = {
   },
   subscribe(listener: () => void): () => void {
     return subscribe(listener);
+  },
+  onSeeked(listener: () => void): void {
+    seekListeners.add(listener);
   },
   remove(entry: Q.Entry): void {
     removed(Q.remove(state.queue, entry), `removed ${entry.song.title} from the queue`);

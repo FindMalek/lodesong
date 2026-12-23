@@ -82,7 +82,7 @@ export function startNativeBridge(): void {
   };
   player.subscribe(() => void post(false));
   subscribeLikes(() => void post(false));
-  player.element().addEventListener("seeked", () => void post(true));
+  player.onSeeked(() => void post(true));
   setInterval(() => player.getState().playing && void post(true), 15_000);
   (window as unknown as { keepNative: unknown }).keepNative = {
     toggle: () => player.toggle(),

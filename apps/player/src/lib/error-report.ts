@@ -24,6 +24,11 @@ function send(message: string, stack?: string): void {
   }).catch(() => undefined);
 }
 
+/** Something that went wrong without throwing: the message names it (reports are grouped by it), the detail says what the player looked like. */
+export function report(message: string, detail: Record<string, string | number | boolean | null>): void {
+  send(message, JSON.stringify(detail));
+}
+
 window.addEventListener("error", (event) => send(event.message, event.error?.stack));
 window.addEventListener("unhandledrejection", (event) => {
   const reason = event.reason;

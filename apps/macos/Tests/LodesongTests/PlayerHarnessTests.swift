@@ -53,7 +53,8 @@ import XCTest
         try await requireRunningContext(page)
         let heard = await page.until(30) { await page.level() > Self.audible }
         let level = await page.level()
-        XCTAssertTrue(heard, "\(what) is silent: output level \(level)")
+        let report = heard ? "" : await page.player.audioDiagnostics().text
+        XCTAssertTrue(heard, "\(what) is silent: output level \(level)\n\(report)")
         try await expectNothingReachesTheSpeakers(page)
     }
 
@@ -263,6 +264,27 @@ import XCTest
             XCTAssertTrue(report.findings[0].contains(expected), "\(setup): \(report.findings)")
             XCTAssertFalse(report.text.contains(canary), "the error's message reached the report")
         }
+    }
+
+    /// A media key goes to the page: a page macOS suspended after a pause (about 4 s with the window hidden) loses it.
+    func testAPausedPageKeepsRunningWhileItsWindowIsHidden() async throws {
+        let page = open()
+        try await page.playAlbum("al-3")
+        let playing = await page.until { page.nowPlaying.playing }
+        XCTAssertTrue(playing, "play from the page did not reach the native side")
+        page.player.call("toggle()")
+        let paused = await page.until { !page.nowPlaying.playing }
+        XCTAssertTrue(paused, "toggle() did not pause")
+        try await page.js(
+            """
+            window.__longest = 0; let last = Date.now();
+            setInterval(() => { const now = Date.now(); window.__longest = Math.max(window.__longest, now - last); last = now; }, 200);
+            """)
+        page.web.window?.orderOut(nil)
+        try await Task.sleep(nanoseconds: 12_000_000_000)
+        let longest = await page.number("window.__longest")
+        XCTAssertGreaterThan(longest, 0, "the page's timer never ran")
+        XCTAssertLessThan(longest, 4000, "the hidden page stood still for \(longest) ms")
     }
 
     func testNativeCommandsReachThePage() async throws {

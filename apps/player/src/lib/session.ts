@@ -28,6 +28,7 @@ const RETRY_MS = [1000, 5000, 15_000, 60_000];
 const VOLUME_MS = 100;
 const VOLUME_PUBLISH_MS = 300;
 const VOLUME_HOLD_MS = 800;
+const ANSWER_MS = 3000;
 
 const CLAIM_KEY = "keep-player:device-claim:";
 const CLAIM_MS = 10_000;
@@ -184,15 +185,28 @@ function startPublishing(): void {
   });
   setInterval(() => player.getState().playing && publish(true), HEARTBEAT_MS);
   // A seek doesn't change the song or play state; the remotes still need the new playhead.
-  player.element().addEventListener("seeked", () => publish(true));
+  player.onSeeked(() => publish(true));
 }
 
 const command = (value: DeviceCommand) => send({ t: "command", command: value });
+
+let takeTimer: ReturnType<typeof setTimeout> | undefined;
+/** Play was pressed here: the state handed over still says paused. */
+let playTaken = false;
+
+/** The playing device never started: it is asleep or frozen but still connected, so the song plays here. */
+function takeOver(): void {
+  if (!remoteOf() || !last || last.state.playing) return;
+  playTaken = true;
+  send({ t: "transfer", to: sessionState.get().you });
+}
 
 const REMOTE = {
   toggle: (playing: boolean) => {
     player.mirror(playing, player.getPosition());
     command({ action: "toggle", playing });
+    clearTimeout(takeTimer);
+    if (playing) takeTimer = setTimeout(takeOver, ANSWER_MS);
   },
   next: () => command({ action: "next" }),
   previous: () => command({ action: "previous" }),
@@ -278,12 +292,14 @@ function onMessage(message: DeviceServerMessage): void {
       player.setRemote(null);
       clearInterval(mirrorTimer);
       const wanted = message.state;
+      const play = playTaken || wanted?.playing === true;
+      playTaken = false;
       if (!wanted?.songs.length) return;
       const at = expectedPosition({ song: null, ...wanted }, message.stamped, offset, Date.now());
       if (ids(wanted.songs) !== upcomingHere()) player.adopt(wanted.songs as Song[], 0, at);
       else player.seek(at);
       player.takenOverAt(at);
-      if (wanted.playing) player.toggle(true);
+      if (play) player.toggle(true);
     }
   }
 }
@@ -310,6 +326,7 @@ function connect(): void {
   };
   ws.onclose = () => {
     if (socket !== ws) return;
+    playTaken = false;
     socket = null;
     sessionState.set({ connected: false, devices: [] });
     applyRole();
