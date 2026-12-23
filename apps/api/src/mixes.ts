@@ -245,6 +245,19 @@ export function blend(
   const taken = artists.map(() => 0);
   const isKnown = (key: string) => l.playedKeys.has(key);
   const known = queues(isKnown);
+  const pushCapped = (into: Song[], from: Song[], count: number) => {
+    const by = new Map<string, number>();
+    const artistOf = (song: Song) => normalize(song.artist ?? "");
+    for (const song of into) by.set(artistOf(song), (by.get(artistOf(song)) ?? 0) + 1);
+    const until = into.length + count;
+    for (const song of from) {
+      if (into.length >= until) break;
+      const n = by.get(artistOf(song)) ?? 0;
+      if (n >= cap) continue;
+      by.set(artistOf(song), n + 1);
+      into.push(song);
+    }
+  };
   const familiar = roundRobin(known, Math.round(size * l.familiar), cap, taken);
   if (lane) {
     const wants = Math.round(size * l.familiar) - familiar.length;
@@ -252,7 +265,7 @@ export function blend(
     const relatives = queues(isKnown, shuffle(reserve, random));
     familiar.push(...roundRobin(relatives, Math.min(wants, resting.length), cap, []));
     const rested = resting.filter((song) => (avoid.get(keyOf(song)) ?? 0) <= lane.day - LEAST_REST_DAYS);
-    familiar.push(...rested.slice(0, Math.max(Math.round(size * LEAST_FAMILIAR) - familiar.length, 0)));
+    pushCapped(familiar, rested, Math.round(size * LEAST_FAMILIAR) - familiar.length);
   }
   const found = lane ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, { avoid, used, ...lane }, random) : [];
   const fresh = roundRobin(unknown, size - familiar.length - found.length, cap, taken);
@@ -263,6 +276,15 @@ export function blend(
     const have = new Set(picked.map(keyOf));
     const extra = queues((key) => !have.has(key), shuffle(reserve, random));
     picked.push(...roundRobin(extra, size - picked.length, cap, []));
+  }
+  if (lane) {
+    const have = new Set(picked.map(keyOf));
+    const back = longestAgo(
+      (key) => !have.has(key) && (avoid.get(key) ?? 0) <= lane.day - LEAST_REST_DAYS,
+      [...artists, ...reserve],
+      Infinity,
+    );
+    pushCapped(picked, back, size - picked.length);
   }
   fill(unknown, Infinity);
   fill(known, Infinity);

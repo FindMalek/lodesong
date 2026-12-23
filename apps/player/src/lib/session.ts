@@ -222,6 +222,8 @@ const REMOTE = {
   seek: (seconds: number) => command({ action: "seek", to: seconds }),
   volume: sendVolume,
   play: (songs: Song[], start: number, options: { shuffle?: boolean; source?: Q.QueueSource }) => {
+    clearTimeout(takeTimer);
+    asked = false;
     const from = Math.max(0, start - Math.floor(MAX_PLAY_SONGS / 2));
     const list = songs.slice(from, from + MAX_PLAY_SONGS);
     command({
@@ -287,6 +289,7 @@ function onMessage(message: DeviceServerMessage): void {
     case "state":
       offset = clockOffset(message.now, Date.now());
       last = { state: message.state, stamped: message.stamped };
+      if (message.state.playing) clearTimeout(takeTimer);
       if (asked) {
         asked = false;
         clearTimeout(takeTimer);

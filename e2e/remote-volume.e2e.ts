@@ -5,7 +5,6 @@ import { expect, fakeMediaClock, signIn, test } from "./fixtures";
 // Two tabs of one account joined through the real DeviceHub, as the server does with ONE_SESSION on.
 const hub = new DeviceHub();
 
-/** `asleep` answers true while the device is frozen: still connected, and nothing reaches it or leaves it. */
 async function join(page: Page, account = "e2e:volume", asleep = () => false): Promise<void> {
   await page.addInitScript(fakeMediaClock);
   await page.route("**/auth/session", async (route) => {
@@ -62,6 +61,7 @@ test("the slider of a device that isn't playing sets the volume of the one that 
     await other.getByRole("contentinfo").screenshot({ path: `${process.env.SHOT}.png` });
   }
 
+  // Mute follows too, in both directions.
   await other.getByRole("contentinfo").getByRole("button", { name: "Mute" }).click();
   await expect(page.getByRole("contentinfo").getByRole("button", { name: "Unmute" })).toBeVisible();
   await page.getByRole("contentinfo").getByRole("button", { name: "Unmute" }).click();
@@ -111,4 +111,23 @@ test("a device that answers but starts slowly keeps the song", async ({ page, co
   await other.getByRole("contentinfo").getByRole("button", { name: "play", exact: true }).click();
   await expect(page.getByRole("contentinfo").getByRole("button", { name: "pause" })).toBeVisible({ timeout: 9000 });
   await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeVisible();
+});
+
+test("a pause on the playing device right after a remote play stays a pause", async ({ page, context }) => {
+  const account = "e2e:pause";
+  await join(page, account);
+  await signIn(page);
+  await page.goto("/album/al-26");
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  const other = await context.newPage();
+  await join(other, account);
+  await other.goto("/");
+  await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeVisible({ timeout: 10_000 });
+  const here = page.getByRole("contentinfo");
+  await here.getByRole("button", { name: "pause" }).click();
+  await other.getByRole("contentinfo").getByRole("button", { name: "play", exact: true }).click();
+  await here.getByRole("button", { name: "pause" }).click();
+  await page.waitForTimeout(11_000);
+  await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeVisible();
+  await expect(here.getByRole("button", { name: "play", exact: true })).toBeVisible();
 });

@@ -324,7 +324,6 @@ export class Decks {
     }, START_CHECK_MS);
   }
 
-  /** What a restart of the app does for the sound: new elements and a new context, at the same spot of the same song. */
   private rebuild(): void {
     const old = this.decks;
     const from = this.playing;
@@ -360,7 +359,7 @@ export class Decks {
     }
     to.element.src = src;
     if (at) this.startAt(to, at);
-    void this.start(true).catch((error) => (isRefusal(error) ? this.events.refused(error) : this.rejected(error)));
+    void this.start(true).catch((error) => this.rejected(error));
   }
 
   private setGain(deck: Deck, value: number): void {
@@ -443,7 +442,7 @@ export class Decks {
       deck.abort = null;
       element.src = deck.object;
       if (at) this.startAt(deck, at);
-      if (deck.wantsPlay && deck === this.playing) void element.play().catch((error) => this.rejected(error));
+      if (deck.wantsPlay && deck === this.playing) void this.play().catch((error) => this.rejected(error));
     } catch (error) {
       if (control.signal.aborted && (control.signal.reason as DOMException | undefined)?.name !== "TimeoutError") return;
       deck.sizing = false;
@@ -595,6 +594,7 @@ export class Decks {
   }
 
   private rejected(error: unknown): void {
+    if (isRefusal(error)) this.events.refused(error);
     if (error instanceof DOMException && error.name !== "NotSupportedError") return;
     if (this.playing.element.error) this.events.error();
   }

@@ -33,7 +33,7 @@ test("equal weights are broken alphabetically, and artists missing from the libr
     },
     ["s", "t", "u", "v", "w", "x", "y", "z"],
   );
-  expect(around(l)).toEqual(["t", "u", "v", "w", "x"]);
+  expect(around(l)).toEqual(["t", "u", "v", "w", "x", "y", "z"]);
 });
 
 test("the second ring comes after the first, alphabetically when weights tie", () => {
