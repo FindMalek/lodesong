@@ -112,7 +112,7 @@ const SETTINGS = [
     name: "FRESH_MUSIC",
     fallback: "off",
     description:
-      "`on`: with Lyterion set up, about twelve new songs a week are fetched for each admin (new releases by followed artists, and artists like the ones they play, looked up on Deezer by artist name). They show in **fresh finds** and once in a daily mix, and a week later the ones nobody liked, rated or put in a playlist are removed again. Replaces `RELEASES_AUTO_GET`. See [mixes](mixes.md#fresh-finds).",
+      "`on`: with Lyterion set up, about twelve new songs a week are fetched for each admin (new releases by followed artists, and artists like the ones they play, looked up on Deezer by artist name). They show in **fresh finds** and once in a daily mix, and a week later the ones nobody liked, rated or put in a playlist are removed again. Replaces `RELEASES_AUTO_GET`, and needs a single Navidrome. See [mixes](mixes.md#fresh-finds).",
   },
   {
     name: "FRESH_MUSIC_IGNORE",
@@ -366,6 +366,9 @@ export function readConfig(env: Env): { config: Config; errors: string[] } {
   if (logLevel !== "info" && logLevel !== "warn" && logLevel !== "error")
     errors.push(`O2_LOG_LEVEL must be one of info, warn, error, got "${get("O2_LOG_LEVEL")}"`);
 
+  const freshMusic = flag("FRESH_MUSIC", ["on"], ["off"]);
+  if (freshMusic && upstreams.length > 1) errors.push("FRESH_MUSIC=on needs a single Navidrome: Lyterion fetches songs into one library");
+
   const config: Config = {
     port: number("PORT", 1, 65_535),
     dataDir: get("DATA_DIR"),
@@ -384,7 +387,7 @@ export function readConfig(env: Env): { config: Config; errors: string[] } {
     lyterion: lyterionUrl && lyterionToken ? { url: lyterionUrl, token: lyterionToken } : null,
     musicbrainzUrl,
     releasesAutoGet: flag("RELEASES_AUTO_GET", ["on"], ["off"]),
-    freshMusic: flag("FRESH_MUSIC", ["on"], ["off"]),
+    freshMusic,
     freshMusicIgnore: (get("FRESH_MUSIC_IGNORE") ?? "")
       .split(",")
       .map((name) => name.trim())

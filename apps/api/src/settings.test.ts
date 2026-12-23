@@ -111,3 +111,9 @@ test("Umami needs both its address and website id", () => {
     "UMAMI_URL and UMAMI_WEBSITE_ID go together: set both or neither",
   ]);
 });
+
+test("fresh music is refused with more than one navidrome", () => {
+  const two = { NAVIDROME_SERVERS: "home=http://a,away=http://b" };
+  expect(readConfig({ ...two, FRESH_MUSIC: "on" }).errors.map((error) => error.split(" ")[0])).toEqual(["FRESH_MUSIC=on"]);
+  expect(readConfig(two).errors).toEqual([]);
+});

@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { normalize } from "@lodesong/shared/normalize";
 import type { Upstream } from "./config";
 import type { Deezer, DeezerTrack } from "./deezer";
-import { createFindTables, type Find, setPaused } from "./fresh-finds";
+import { createFindTables, type Find, setPaused, unfreeze } from "./fresh-finds";
 import { type Verdict, wantedBy } from "./keepers";
 import type { LyterionTrials } from "./lyterion-trials";
 import { seeded } from "./mixes";
@@ -27,7 +27,6 @@ export interface FreshMusicDeps {
   upstreams: Upstream[];
   deezer: Deezer;
   trials: LyterionTrials;
-  /** `server:user`, like every account here. */
   admins: () => string[];
   accounts: () => string[];
   credentials: (server: string, user: string) => Credentials | null;
@@ -51,7 +50,7 @@ export class FreshMusic {
   }
 
   start(): void {
-    setPaused(this.deps.db, "");
+    unfreeze(this.deps.db);
     this.timer = setInterval(() => void job("fresh music", () => this.tick()), TICK_MS);
     this.timer.unref();
   }
@@ -94,7 +93,7 @@ export class FreshMusic {
   }
 
   private async settleTrials(now: number): Promise<void> {
-    const all = [...this.finds("trial"), ...this.finds("leaving")];
+    const all = [...this.finds("trial"), ...this.finds("leaving"), ...this.finds("keeping")];
     // All together, so what one pass finds in the way is the whole reason, and a later pass clears it.
     if (!all.some((find) => now - find.checked >= CHECK_EVERY_MS)) return;
     for (const find of all) this.set(find.key, { checked: now });
@@ -105,6 +104,7 @@ export class FreshMusic {
       for (const find of finds) {
         const status = await this.deps.trials.status(find.recording_id ?? "");
         if (status?.status === "gone") this.set(find.key, { state: "gone" });
+        else if (find.state === "keeping") await this.keep(find);
         // The id is read again each time: a better copy of the song can have replaced the file.
         else if (status?.status === "placed" && status.songId) open.push({ ...find, song_id: status.songId });
       }
@@ -116,7 +116,7 @@ export class FreshMusic {
         const recording = find.recording_id as string;
         const song = find.song_id as string;
         if (wanted.has(song)) {
-          if (await this.deps.trials.keep(recording)) this.set(find.key, { state: "kept" });
+          await this.keep(find);
         } else if (!reason && !unread.has(song) && find.shown !== null && now - find.shown >= TRIAL_MS) {
           const { asked, unchecked } = await this.deps.trials.remove(
             recording,
@@ -135,8 +135,14 @@ export class FreshMusic {
     if (reasons.length) console.warn("fresh music: nothing is removed for now, see fresh finds");
   }
 
+  /** Written down before Lyterion is told: it can be away, and the like gone again by the next look. */
+  private async keep(find: Find): Promise<void> {
+    this.set(find.key, { state: "keeping" });
+    if (await this.deps.trials.keep(find.recording_id as string)) this.set(find.key, { state: "kept" });
+  }
+
   /** Keeps what it could read even when `paused`, so a like is never lost to someone else's being unreadable. */
-  private async wanted(server: string, finds: Find[]): Promise<Verdict & { checked: string[]; paused: string }> {
+  private async wanted(server: string, finds: Find[]): Promise<Omit<Verdict, "complete"> & { checked: string[]; paused: string }> {
     const { db } = this.deps;
     const wanted = new Set<string>();
     const unread = new Set<string>();
@@ -153,10 +159,11 @@ export class FreshMusic {
       const credentials = this.deps.credentials(server, user);
       const theirs = credentials && (await wantedBy(upstream, credentials, songs));
       if (!theirs) {
-        paused = credentials ? "navidrome's likes and playlists couldn't be read" : `${user} is signed out, so their likes can't be read`;
+        paused = `${user} is signed out, so their likes can't be read`;
         continue;
       }
-      checked.push(user);
+      if (theirs.complete) checked.push(user);
+      else paused = "navidrome's likes and playlists couldn't be read";
       for (const id of theirs.wanted) wanted.add(id);
       for (const id of theirs.unread) unread.add(id);
     }

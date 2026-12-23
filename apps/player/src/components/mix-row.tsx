@@ -93,7 +93,8 @@ export function MixRow() {
   useEffect(() => {
     // New playlists go straight into the cached list: a refetch could undo a delete still waiting out its undo.
     if (!data?.length || mixes.isPlaceholderData) return;
-    void saveAsPlaylists(`${day}:${slot}`, data).then((created) => {
+    const finds = data.find((mix) => mix.id === "fresh-finds")?.songs.map((song) => song.id) ?? [];
+    void saveAsPlaylists([day, slot, ...finds].join(":"), data).then((created) => {
       if (created.length)
         queryClient.setQueryData(queries.playlists().queryKey, (current?: Playlist[]) => (current ? [...current, ...created] : current));
     });

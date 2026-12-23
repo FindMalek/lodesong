@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-type FindState = "wanted" | "asked" | "trial" | "leaving" | "kept" | "gone";
+type FindState = "wanted" | "asked" | "trial" | "leaving" | "keeping" | "kept" | "gone";
 
 export interface Find {
   key: string;
@@ -66,6 +66,7 @@ export const findsVersion = (db: Database, account: string): string =>
     .get(account)?.ids ?? "";
 
 const PAUSED = "fresh-music-paused";
+const OFF = "`FRESH_MUSIC` is off";
 
 export const pausedReason = (db: Database): string | null =>
   db.query<{ value: string }, [string]>("select value from meta where key = ?").get(PAUSED)?.value || null;
@@ -74,7 +75,11 @@ export const pausedReason = (db: Database): string | null =>
 export function freeze(db: Database): void {
   createFindTables(db);
   db.run("update fetched_songs set shown = null, state = 'trial' where state in ('trial', 'leaving')");
-  setPaused(db, "`FRESH_MUSIC` is off");
+  setPaused(db, OFF);
+}
+
+export function unfreeze(db: Database): void {
+  if (pausedReason(db) === OFF) setPaused(db, "");
 }
 
 export const setPaused = (db: Database, reason: string): void => {

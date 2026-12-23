@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { openLibraryDb } from "./db";
 import { Deezer } from "./deezer";
-import { type Find, freeze, markShown, pausedReason } from "./fresh-finds";
+import { type Find, freeze, markShown, pausedReason, setPaused } from "./fresh-finds";
 import { FreshMusic } from "./fresh-music";
 import { recordPlay } from "./history";
 import { LyterionTrials } from "./lyterion-trials";
@@ -198,6 +198,11 @@ test("nothing leaves while anybody's likes or playlists can't be read, before it
   expect(await verdict({ u: {} }, { offered: false, after: 60 * DAY })).toBe("waits");
 });
 
+test("a like counts even when the same person's playlists can't be read", async () => {
+  for (const fails of ["getPlaylists", "getPlaylist"])
+    expect(await verdict({ u: { starred: [NEW], fails, playlists: [{ name: "x", songs: [] }] } })).toBe("kept");
+});
+
 test("a like still keeps a song while somebody else's can't be read", async () => {
   expect(await verdict({ u: { starred: [NEW] }, other: { fails: "getStarred2" } })).toBe("kept");
 });
@@ -339,8 +344,8 @@ test("new releases by followed artists come first, not ones already asked for or
   expect(
     finds()
       .filter((find) => find.near === "followed")
-      .map((find) => find.title),
-  ).toEqual(["Out"]);
+      .map((find) => `${find.artist}: ${find.title}`),
+  ).toEqual(["Followed: Out"]);
 });
 
 test("a song being removed comes back when the likes can't all be read, and a like then keeps it", async () => {
@@ -357,4 +362,33 @@ test("a song being removed comes back when the likes can't all be read, and a li
   people.u = { starred: [NEW] };
   await music.tick(NOW + 2 * DAY);
   expect(state()).toEqual([1, "kept"]);
+});
+
+test("a like lyterion couldn't be told about keeps the song, also when it is gone by the next look", async () => {
+  const people: Record<string, Person> = { u: { starred: [NEW] } };
+  const { db, music, finds, removed } = setup(people);
+  onTrial(db);
+  always(music);
+  const { trials } = (music as unknown as { deps: { trials: LyterionTrials } }).deps;
+  const keep = trials.keep.bind(trials);
+  trials.keep = async () => false;
+  await music.tick(NOW);
+  expect(finds()[0]?.state).toBe("keeping");
+  people.u = {};
+  trials.keep = keep;
+  await music.tick(NOW + DAY);
+  expect([removed.length, finds()[0]?.state]).toEqual([0, "kept"]);
+});
+
+test("a restart keeps the reason nothing is removed, but not that it was switched off", () => {
+  const { db, music } = setup({ u: {} });
+  const restarted = () => {
+    music.start();
+    music.stop();
+    return pausedReason(db);
+  };
+  setPaused(db, "somebody is signed out");
+  expect(restarted()).toBe("somebody is signed out");
+  freeze(db);
+  expect(restarted()).toBeNull();
 });

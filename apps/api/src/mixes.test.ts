@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { openLibraryDb } from "./db";
+import { createFindTables } from "./fresh-finds";
 import { recordPlay } from "./history";
 import { holdsTrials } from "./made-for-you";
 import { blend, dailyMixes, keyOf, type Listening, listening, madeForYou, mixesVersion, nearToday, seeded } from "./mixes";
@@ -987,7 +988,7 @@ test("a song on trial is in fresh finds and in one daily mix on one day, near wh
   for (let i = 0; i < 6; i++) heard(db, "s:u", artists, 1, i);
   index(
     db,
-    ["n1", "n2", "n3"].map((id) => song(id, `New ${id}`, id)),
+    ["n1", "n2", "n3", "n4", "n5"].map((id) => song(id, `New ${id}`, id)),
   );
   const fetched = (id: string, account: string, state: string) =>
     db.run(
@@ -997,7 +998,9 @@ test("a song on trial is in fresh finds and in one daily mix on one day, near wh
   fetched("n1", "s:u", "trial");
   fetched("n2", "s:other", "trial");
   fetched("n3", "s:u", "gone");
-  const on = (day: number) => madeForYou(db, "s", "s:u", { day, hour: 9, tzMinutes: 0 }, NOW);
+  fetched("n4", "s:u", "leaving");
+  const on = (day: number, liked: Set<string> | null = new Set()) =>
+    madeForYou(db, "s", "s:u", { day, hour: 9, tzMinutes: 0 }, NOW, new Set(), liked);
   const holding = (mixes: ReturnType<typeof on>, id: string) => mixes.filter((mix) => mix.songs.some((item) => item.id === id));
   const first = on(20_000);
   const [home, finds] = holding(first, "n1");
@@ -1007,7 +1010,35 @@ test("a song on trial is in fresh finds and in one daily mix on one day, near wh
   expect(holding(first, "n1")).toHaveLength(2);
   expect(holding(first, "n2")).toEqual([]);
   expect(holding(first, "n3")).toEqual([]);
+  expect(holding(first, "n4")).toEqual([]);
   expect(on(20_000).map((mix) => mix.songs)).toEqual(first.map((mix) => mix.songs));
   expect(holding(on(20_001), "n1").map((mix) => mix.id)).toEqual(["fresh-finds"]);
+  fetched("n5", "s:u", "trial");
+  expect(holding(on(20_002, null), "n5")).toHaveLength(2);
+  expect(holding(on(20_003), "n5").map((mix) => mix.id)).toEqual(["fresh-finds"]);
   for (const mix of holding(first, "n1")) expect(holdsTrials(mix.name)).toBe(true);
+});
+
+test("a new song is in no mix while its id isn't known yet, though it is in the index", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  index(db, [{ ...song("n", "Hurt", "New"), created: new Date(NOW - DAY_MS).toISOString() }]);
+  playsOf(db, "s:u", "Hurt", "Played");
+  const holding = () =>
+    madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW).filter((mix) => mix.songs.some((item) => item.id === "n"));
+  expect(holding().map((mix) => mix.id)).toContain("release-radar");
+  db.run(`insert into fetched_songs (key, account, artist, title, near, input, state)
+    values ('hurt|new', 's:u', 'Hurt', 'New', 'hurt', '', 'asked')`);
+  expect(holding()).toEqual([]);
+});
+
+test("someone who played nothing lately still gets the songs fetched for them", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  createFindTables(db);
+  index(db, [song("n", "X", "Hit")]);
+  db.run(`insert into fetched_songs (key, account, artist, title, near, input, song_id, state)
+    values ('x|hit', 's:u', 'X', 'Hit', 'x', '', 'n', 'trial')`);
+  const mixes = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW);
+  expect(mixes.map((mix) => [mix.id, mix.songs.map((item) => item.id)])).toEqual([["fresh-finds", ["n"]]]);
 });
