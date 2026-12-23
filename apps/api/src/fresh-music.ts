@@ -94,10 +94,11 @@ export class FreshMusic {
   }
 
   private async settleTrials(now: number): Promise<void> {
-    const due = this.finds("trial").filter((find) => now - find.checked >= CHECK_EVERY_MS);
-    const byServer = Map.groupBy(due, (find) => split(find.account)[0]);
+    const all = this.finds("trial");
+    // All together, so what one pass finds in the way is the whole reason, and a later pass clears it.
+    if (!all.some((find) => now - find.checked >= CHECK_EVERY_MS)) return;
+    const byServer = Map.groupBy(all, (find) => split(find.account)[0]);
     const reasons: string[] = [];
-    let removed = false;
     for (const [server, finds] of byServer) {
       const open: Find[] = [];
       for (const find of finds) {
@@ -116,22 +117,19 @@ export class FreshMusic {
         if (wanted.has(song)) {
           if (await this.deps.trials.keep(recording)) this.set(find.key, { state: "kept" });
         } else if (!reason && !unread.has(song) && find.shown !== null && now - find.shown >= TRIAL_MS) {
-          // Stays on trial until Lyterion says the recording is gone, so a removal that failed is asked again.
           const { asked, unchecked } = await this.deps.trials.remove(
             recording,
             [...checked, ...this.deps.ignored],
             (find.landed ?? DAY) - DAY,
           );
-          if (asked) removed = true;
-          else if (unchecked.length)
+          if (unchecked.length)
             reason = `${unchecked.join(", ")} used navidrome since a song came, and their likes can't be read until they sign in here`;
-          else reason = "lyterion couldn't remove a song";
+          else if (!asked) reason = "lyterion couldn't remove a song";
         }
       }
       if (reason) reasons.push(reason);
     }
-    const overdue = this.finds("trial").some((find) => find.shown !== null && now - find.shown >= TRIAL_MS);
-    if (reasons.length || removed || !overdue) setPaused(this.deps.db, reasons.join("; "));
+    setPaused(this.deps.db, reasons.join("; "));
     if (reasons.length) console.warn("fresh music: nothing is removed for now, see fresh finds");
   }
 

@@ -212,6 +212,7 @@ test("a batch arrives one song at a time through a busy lyterion, by artists tha
   expect(finds()).toHaveLength(6);
   expect(finds().every((find) => find.artist.startsWith("Stranger") && find.title === "Hit" && find.state === "trial")).toBe(true);
   expect(new Set(finds().map((find) => find.artist)).size).toBe(6);
+  expect(finds().every((find) => find.landed !== null)).toBe(true);
   expect(did("trial")).toHaveLength(18);
   await music.tick(NOW + 2 * DAY);
   expect(finds()).toHaveLength(6);
@@ -277,4 +278,17 @@ test("nothing is counted as offered while removals are held back", () => {
   freeze(db);
   markShown(db, "s:u", [NEW], NOW);
   expect(db.query("select shown from fetched_songs").get()).toEqual({ shown: null });
+});
+
+test("a pause ends once everybody can be read again, even with a song navidrome doesn't know", async () => {
+  const people: Record<string, Person> = { u: { fails: "getSong" }, other: { fails: "getStarred2" } };
+  const { db, music, removed } = setup(people);
+  onTrial(db);
+  always(music);
+  await music.tick(NOW);
+  expect(pausedReason(db)).toMatch(/couldn't be read/);
+  people.other = {};
+  await music.tick(NOW + DAY);
+  expect(pausedReason(db)).toBeNull();
+  expect(removed).toEqual([]);
 });
