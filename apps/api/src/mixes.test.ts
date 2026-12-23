@@ -203,23 +203,36 @@ test("accounts don't see each other's mixes, and cleaning one account leaves the
   expect(db.query("select count(*) as n from mix_days where account = 's:u'").get()).toEqual({ n: 1 });
 });
 
-test("mixes older than 14 days are cleaned and only the last 3 days are avoided", () => {
+test("mixes older than 14 days are cleaned, and a song only comes back once the others have had their turn", () => {
   const db = openLibraryDb(":memory:");
   createIndexTables(db);
   index(
     db,
-    Array.from({ length: 130 }, (_, i) => song(`h${i}`, "Hurt", `Song ${i}`)),
+    Array.from({ length: 220 }, (_, i) => song(`h${i}`, "Hurt", `Song ${i}`)),
   );
   playsOf(db, "s:u", "Hurt", "Song 0");
-  const first = idsOn(db, "s:u", 20_000);
-  const overlap = (day: number) => idsOn(db, "s:u", day).filter((id) => first.includes(id)).length;
-  expect(overlap(20_004)).toBeGreaterThan(5);
-  expect(overlap(20_003)).toBeLessThanOrEqual(1);
+  const days = [0, 1, 2, 3, 4].map((offset) => idsOn(db, "s:u", 20_000 + offset));
+  expect(new Set(days.slice(0, 4).flat()).size).toBe(200);
+  // 20 unheard ones are left; the rest are the ones from longest ago.
+  expect(days[4]?.filter((id) => days[0]?.includes(id))).toHaveLength(30);
   const rows = (day: number) => db.query("select count(*) as n from mix_days where day = ?").get(day);
   idsOn(db, "s:u", 20_014);
   expect(rows(20_000)).toEqual({ n: 1 });
   idsOn(db, "s:u", 20_015);
   expect(rows(20_000)).toEqual({ n: 0 });
+});
+
+test("six mixes from artists all played together share no song and no artist", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  const artists = Array.from({ length: 60 }, (_, i) => `Artist ${i}`);
+  songsOf(db, artists, 20);
+  for (let i = 0; i < 6; i++) heard(db, "s:u", artists, 1, i);
+  const mixes = dailyMixes(db, "s", "s:u", 20_000, NOW);
+  const songs = mixes.flatMap((mix) => mix.songs.map((item) => item.id));
+  expect(new Set(songs).size).toBe(songs.length);
+  const cast = mixes.flatMap((mix) => mix.description.split(", "));
+  expect(new Set(cast).size).toBe(cast.length);
 });
 
 test("a small library still gets a full mix on the next day", () => {
@@ -342,7 +355,7 @@ test("artists next to the artists next to a seed join its mix at a lower weight"
   heard(db, "s:u", ["Seed"], 80);
   heard(db, "s:u", ["Seed", "Nina"], 10);
   heard(db, "s:u", ["Seed", "Nova"], 8);
-  heard(db, "s:u", ["Nina", "Ada"], 10);
+  heard(db, "s:u", ["Nina", "Ada"], 4);
   const mix = firstMix(db);
   expect(mix?.description).toBe("Seed, Nina, Nova");
   expect(artistsIn(mix)).toEqual(["Ada", "Nina", "Nova", "Seed"]);

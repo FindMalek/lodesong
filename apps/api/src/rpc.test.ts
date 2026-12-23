@@ -91,8 +91,8 @@ test("an integration lifts a radio ban with the song id in the path", async () =
 
 const DAY_MS = 86_400_000;
 
-/** A library of 100 Hurt songs played in the morning, a fake navidrome whose likes `answer` decides, and a client per user. */
-function withNavidrome(answer: (user: string, calls: number) => Response | Promise<Response>, users = ["demo"]) {
+/** A library of Hurt songs played in the morning, a fake navidrome whose likes `answer` decides, and a client per user. */
+function withNavidrome(answer: (user: string, calls: number) => Response | Promise<Response>, users = ["demo"], size = 100) {
   let calls = 0;
   const navidrome = Bun.serve({
     port: 0,
@@ -103,7 +103,7 @@ function withNavidrome(answer: (user: string, calls: number) => Response | Promi
   createIndexTables(library);
   const now = Date.now();
   const morning = now - (now % DAY_MS) + 9 * 3_600_000 - DAY_MS;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < size; i++) {
     const item = { id: `Hurt-${i}`, artist: "Hurt", title: `Hurt ${i}` };
     library
       .query(
@@ -193,22 +193,23 @@ test("a malformed starred entry degrades to the entries that are fine", async ()
 
 test("a like added or removed shows in the next mixes, per account, and a failing navidrome keeps the last likes", async () => {
   let down = false;
-  const answers: Record<string, ReturnType<typeof likes>> = { demo: likes(0, 40), other: likes(60, 100) };
+  const answers: Record<string, ReturnType<typeof likes>> = { demo: likes(0, 100), other: likes(100, 200) };
   const navidrome = withNavidrome(
     (user) => (down ? new Response("down", { status: 500 }) : starred(...(answers[user] ?? []))),
     ["demo", "other"],
+    200,
   );
   const [demo, other] = [navidrome.client("demo"), navidrome.client("other")];
   const daylist = async (mixes: typeof demo) => new Set(idsOf(await mixes(), "daylist"));
   const before = [await daylist(demo), await daylist(other)];
-  expect([...(before[0] as Set<string>)].filter((id) => Number(id.split("-")[1]) < 40).length).toBeGreaterThan(30);
-  expect([...(before[1] as Set<string>)].filter((id) => Number(id.split("-")[1]) >= 60).length).toBeGreaterThan(30);
+  expect([...(before[0] as Set<string>)].filter((id) => Number(id.split("-")[1]) < 100).length).toBeGreaterThan(30);
+  expect([...(before[1] as Set<string>)].filter((id) => Number(id.split("-")[1]) >= 100).length).toBeGreaterThan(30);
 
   try {
     setSystemTime(Date.now() + 11 * 60_000);
-    answers.demo = likes(60, 100);
+    answers.demo = likes(100, 200);
     const after = await daylist(demo);
-    expect([...after].filter((id) => Number(id.split("-")[1]) >= 60).length).toBeGreaterThan(30);
+    expect([...after].filter((id) => Number(id.split("-")[1]) >= 100).length).toBeGreaterThan(30);
 
     setSystemTime(Date.now() + 11 * 60_000);
     down = true;

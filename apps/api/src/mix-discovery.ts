@@ -12,6 +12,13 @@ const LANE_SHARE = 0.5;
 const LANE_JITTER = 0.2;
 const SOUND_TASTE = 0.1;
 
+export interface LaneLimits {
+  avoid: { has(key: string): boolean };
+  used: Set<string>;
+  others: Set<string>;
+  unheard: string[];
+}
+
 type Candidate = { song: Song; key: string; artist: string };
 
 /** `recent` is the plays of each song in the last 30 days. Someone who replays the same songs gets mostly songs they know; someone who never repeats gets mostly new ones. */
@@ -32,15 +39,15 @@ function centre(l: Listening, artists: string[]): Features | null {
 }
 
 /** Unplayed songs nearest the mix in sound; the ones you skip are left out and the ones you like count as a little nearer. */
-function bySound(l: Listening, artists: string[], random: () => number): Candidate[] {
+function bySound(l: Listening, artists: string[], limits: LaneLimits, random: () => number): Candidate[] {
   const middle = centre(l, artists);
   if (!middle) return [];
   const inside = new Set(artists);
   const scored: (Candidate & { far: number })[] = [];
   for (const [artist, entries] of l.sounds) {
-    if (inside.has(artist)) continue;
+    if (inside.has(artist) || limits.others.has(artist)) continue;
     for (const { song, key, features } of entries) {
-      if (l.playedKeys.has(key)) continue;
+      if (l.playedKeys.has(key) || limits.used.has(key)) continue;
       const taste = tasteOf(l, key);
       if (taste < 0) continue;
       scored.push({ song, key, artist, far: distance(middle, features) + LANE_JITTER * random() - SOUND_TASTE * taste });
@@ -49,7 +56,12 @@ function bySound(l: Listening, artists: string[], random: () => number): Candida
   return scored.sort((a, b) => a.far - b.far);
 }
 
-function pickSound(sound: Candidate[], room: number, cap: number, avoid: Set<string>): { songs: Song[]; taken: Map<string, number> } {
+function pickSound(
+  sound: Candidate[],
+  room: number,
+  cap: number,
+  avoid: LaneLimits["avoid"],
+): { songs: Song[]; taken: Map<string, number> } {
   const taken = new Map<string, number>();
   const songs: Song[] = [];
   for (const entry of [...sound.filter((item) => !avoid.has(item.key)), ...sound.filter((item) => avoid.has(item.key))]) {
@@ -61,41 +73,43 @@ function pickSound(sound: Candidate[], room: number, cap: number, avoid: Set<str
   return { songs, taken };
 }
 
-function byCompany(l: Listening, artists: string[], room: number, keyOf: (song: Song) => string, random: () => number) {
+function byCompany(l: Listening, artists: string[], room: number, keyOf: (song: Song) => string, limits: LaneLimits, random: () => number) {
   const inside = new Set(artists);
   const strength = new Map<string, number>();
   for (const artist of artists)
     for (const [other, count] of l.together.get(artist) ?? [])
-      if (!inside.has(other)) strength.set(other, (strength.get(other) ?? 0) + count);
-  return [...strength.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([artist]) => ({ artist, songs: (l.byArtist.get(artist) ?? []).filter((song) => !l.playedKeys.has(keyOf(song))) }))
+      if (!inside.has(other) && !limits.others.has(other)) strength.set(other, (strength.get(other) ?? 0) + count);
+  const company = [...strength.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([artist]) => artist);
+  const turns = Array.from({ length: Math.max(company.length, limits.unheard.length) }, (_, i) => [limits.unheard[i], company[i]]).flat();
+  return [...new Set(turns.filter((artist): artist is string => artist !== undefined))]
+    .map((artist) => ({
+      artist,
+      songs: (l.byArtist.get(artist) ?? []).filter((song) => !l.playedKeys.has(keyOf(song)) && !limits.used.has(keyOf(song))),
+    }))
     .filter((entry) => entry.songs.length)
     .slice(0, room)
     .map((entry) => ({ artist: entry.artist, songs: rankByTaste(entry.songs, keyOf, l, random) }));
 }
 
-/** Songs you never played by artists outside the mix: the nearest in sound once AudioMuse has analysed the library, topped up with the ones played next to the mix. */
+/** Songs you never played by artists outside the mix: the nearest in sound once AudioMuse has analysed the library, topped up by company and genre. */
 export function discoveryLane(
   l: Listening,
   artists: string[],
   left: number,
   cap: number,
   keyOf: (song: Song) => string,
-  avoid: Set<string>,
+  limits: LaneLimits,
   random: () => number,
 ): Song[] {
+  const { avoid } = limits;
   const room = Math.round(left * LANE_SHARE);
-  const { songs: picked, taken } = pickSound(bySound(l, artists, random), room, cap, avoid);
+  const { songs: picked, taken } = pickSound(bySound(l, artists, limits, random), room, cap, avoid);
   if (picked.length >= room) return picked;
   const have = new Set(picked.map(keyOf));
-  const company = byCompany(l, artists, room, keyOf, random).map((entry) => {
-    const songs = entry.songs.filter((song) => !have.has(keyOf(song)));
-    return {
-      artist: entry.artist,
-      songs: [...songs.filter((song) => !avoid.has(keyOf(song))), ...songs.filter((song) => avoid.has(keyOf(song)))],
-    };
-  });
+  const company = byCompany(l, artists, room, keyOf, limits, random).map((entry) => ({
+    artist: entry.artist,
+    songs: entry.songs.filter((song) => !have.has(keyOf(song)) && !avoid.has(keyOf(song))),
+  }));
   const more = roundRobin(
     company.map((entry) => entry.songs),
     room - picked.length,
