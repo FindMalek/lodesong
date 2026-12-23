@@ -5,6 +5,7 @@ const FAMILY_ARTISTS = 45;
 const CLOSER_FIRST = 3;
 const HOP_FANOUT = 5;
 const HOP_DECAY = 0.5;
+const REST_WEIGHT = 0.05;
 export const ARTIST_CAP = 0.2;
 
 function nextTo(l: Listening, artist: string): [string, number][] {
@@ -24,6 +25,9 @@ function around(l: Listening, seed: string): Map<string, number> {
   const near = nextTo(l, seed);
   for (const [artist, weight] of near) add(artist, weight);
   for (const [artist, weight] of near) for (const [other, share] of nextTo(l, artist)) add(other, weight * share * HOP_DECAY);
+  const row = [...(l.together.get(seed) ?? [])];
+  const most = Math.max(...row.map(([, count]) => count));
+  for (const [artist, count] of row) if (!weights.has(artist)) add(artist, (REST_WEIGHT * count) / most);
   weights.delete(seed);
   return weights;
 }
@@ -78,7 +82,7 @@ export function artistFamilies(l: Listening, seeds: string[], order: (artist: st
       while (wish.length && claimed.has(wish[0] as string)) wish.shift();
       const artist = wish.shift();
       const family = families[index]?.[kind];
-      if (!artist || !family || family.length >= FAMILY_ARTISTS) {
+      if (artist === undefined || !family || family.length >= FAMILY_ARTISTS) {
         open.delete(index);
         continue;
       }

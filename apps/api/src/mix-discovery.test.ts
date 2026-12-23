@@ -71,7 +71,9 @@ test("one artist takes at most the cap, played songs never come back, and songs 
   expect(songs.some((item) => Number(item.title?.split(" ")[1]) < 5 && item.artist === "a")).toBe(false);
   const avoided = new Set(keys("a", 5, 30));
   expect(from(lane(l, 40, 20, avoided), "a")).toHaveLength(0);
-  expect(from(lane(world({ seed: 10, a: 30 }, { seed: 0.5, a: 0.5 }), 40, 20, new Set(keys("a", 0, 30))), "a")).toHaveLength(20);
+  expect(lane(world({ seed: 10, a: 30 }, { seed: 0.5, a: 0.5 }), 40, 20, new Set(keys("a", 0, 30)))).toEqual([]);
+  const limits = { avoid: new Set<string>(), used: new Set(keys("a", 5, 30)), others: new Set(["b"]), unheard: [] };
+  expect(discoveryLane(l, ["seed"], 40, 20, keyOf, limits, seeded("a"))).toEqual([]);
 });
 
 test("songs you skipped are left out of the sound lane and songs you like come a little earlier", () => {

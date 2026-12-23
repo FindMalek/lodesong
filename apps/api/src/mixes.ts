@@ -259,6 +259,23 @@ export function blend(
   const taken = artists.map(() => 0);
   const isKnown = (key: string) => l.playedKeys.has(key);
   const known = queues(isKnown);
+  const artistOf = (song: Song) => normalize(song.artist ?? "");
+  const perArtist = (songs: Song[]) => {
+    const by = new Map<string, number>();
+    for (const song of songs) by.set(artistOf(song), (by.get(artistOf(song)) ?? 0) + 1);
+    return by;
+  };
+  const pushCapped = (into: Song[], from: Song[], count: number) => {
+    const by = perArtist(into);
+    const until = into.length + count;
+    for (const song of from) {
+      if (into.length >= until) break;
+      const n = by.get(artistOf(song)) ?? 0;
+      if (n >= cap) continue;
+      by.set(artistOf(song), n + 1);
+      into.push(song);
+    }
+  };
   const familiar = roundRobin(known, Math.round(size * l.familiar), cap, taken);
   if (lane) {
     const wants = Math.round(size * l.familiar) - familiar.length;
@@ -266,17 +283,39 @@ export function blend(
     const relatives = queues(isKnown, shuffle(reserve, random));
     familiar.push(...roundRobin(relatives, Math.min(wants, resting.length), cap, []));
     const rested = resting.filter((song) => (avoid.get(keyOf(song)) ?? 0) <= lane.day - LEAST_REST_DAYS);
-    familiar.push(...rested.slice(0, Math.max(Math.round(size * LEAST_FAMILIAR) - familiar.length, 0)));
+    pushCapped(familiar, rested, Math.round(size * LEAST_FAMILIAR) - familiar.length);
+    const by = perArtist(familiar);
+    for (const [index, artist] of artists.entries()) taken[index] = by.get(artist) ?? 0;
   }
-  const found = lane ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, { avoid, used, ...lane }, random) : [];
+  const found = lane
+    ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, { avoid, used, ...lane, had: perArtist(familiar) }, random)
+    : [];
   const fresh = roundRobin(unknown, size - familiar.length - found.length, cap, taken);
   const picked = [...familiar, ...found, ...fresh];
   const fill = (queue: Song[][], limit: number) => picked.push(...roundRobin(queue, size - picked.length, limit, taken));
   fill(known, cap);
   if (picked.length < size && reserve.length) {
     const have = new Set(picked.map(keyOf));
-    const extra = queues((key) => !have.has(key), shuffle(reserve, random));
-    picked.push(...roundRobin(extra, size - picked.length, cap, []));
+    const by = perArtist(picked);
+    const rest = shuffle(reserve, random);
+    const extra = queues((key) => !have.has(key), rest);
+    picked.push(
+      ...roundRobin(
+        extra,
+        size - picked.length,
+        cap,
+        rest.map((artist) => by.get(artist) ?? 0),
+      ),
+    );
+  }
+  if (lane) {
+    const have = new Set(picked.map(keyOf));
+    const back = longestAgo(
+      (key) => !have.has(key) && (avoid.get(key) ?? 0) <= lane.day - LEAST_REST_DAYS,
+      [...artists, ...reserve],
+      Infinity,
+    );
+    pushCapped(picked, back, size - picked.length);
   }
   fill(unknown, Infinity);
   fill(known, Infinity);
@@ -425,12 +464,14 @@ function daily(db: Database, l: Listening, account: string, day: number, keep = 
   }
   const families = artistFamilies(l, seeds, (artist) => Number(Bun.hash.crc32(`${account}:${day}:${artist}`)));
   const used = new Set<string>();
+  const strangers = new Set<string>();
   const mixes = families.map((family, index): Mix => {
     const random = seeded(`${account}:${day}:${family.seed}`);
     const artists = todaysArtists(family, random);
-    const others = new Set(
-      families.filter((other) => other !== family).flatMap((other) => [other.seed, ...other.played, ...other.unheard]),
-    );
+    const others = new Set([
+      ...strangers,
+      ...families.filter((other) => other !== family).flatMap((other) => [other.seed, ...other.played, ...other.unheard]),
+    ]);
     const inToday = new Set(artists);
     const songs = blend(l, artists, PER_MIX, random, {
       reserve: [...family.played, ...family.unheard].filter((artist) => !inToday.has(artist)),
@@ -438,7 +479,10 @@ function daily(db: Database, l: Listening, account: string, day: number, keep = 
       used,
       lane: { day, unheard: sample(family.unheard, UNHEARD_ARTISTS, random), others },
     });
-    for (const song of songs) used.add(keyOf(song));
+    for (const song of songs) {
+      used.add(keyOf(song));
+      strangers.add(normalize(song.artist ?? ""));
+    }
     return { id: `daily-${index + 1}`, name: `daily mix ${index + 1}`, description: artistNames(l, artists), songs };
   });
   if (stored.length >= mixes.length) return stored;

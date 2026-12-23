@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { openLibraryDb } from "./db";
 import { recordPlay } from "./history";
 import { isMadeForYou } from "./made-for-you";
-import { dailyMixes, keyOf, listening, madeForYou, mixesVersion, nearToday } from "./mixes";
+import { blend, dailyMixes, keyOf, type Listening, listening, madeForYou, mixesVersion, nearToday, seeded } from "./mixes";
 import { changeSong } from "./prefs";
 import { setFollow } from "./releases";
 import { createIndexTables } from "./search-index";
@@ -392,16 +392,116 @@ test("a mix draws on at most 15 artists", () => {
   expect(playedArtists(firstMix(db))).toHaveLength(15);
 });
 
-test("a seed is joined by the five artists it was played next to most", () => {
+test("without genre tags a mix still draws on everyone played next to its seed, and no artist fills it", () => {
   const db = openLibraryDb(":memory:");
   createIndexTables(db);
-  const near = Array.from({ length: 7 }, (_, i) => `Near ${i}`);
-  songsOf(db, ["Seed", ...near], 12);
+  const friends = Array.from({ length: 30 }, (_, i) => `Friend ${i}`);
+  songsOf(db, ["Seed"], 200);
+  songsOf(db, friends, 20);
   heard(db, "s:u", ["Seed"], 80);
-  near.forEach((name, i) => {
-    heard(db, "s:u", ["Seed", name], 7 - i);
+  friends.forEach((name, i) => {
+    heard(db, "s:u", ["Seed", name], i < 5 ? 4 : 1);
   });
-  expect(playedArtists(firstMix(db))).toEqual(["Near 0", "Near 1", "Near 2", "Near 3", "Near 4", "Seed"]);
+  for (let day = 0; day < 8; day++) {
+    const songs = dailyMixes(db, "s", "s:u", 20_000 + day, NOW)[0]?.songs ?? [];
+    expect(songs).toHaveLength(50);
+    for (const artist of ["Seed", ...friends]) expect(songs.filter((item) => item.artist === artist).length).toBeLessThanOrEqual(10);
+  }
+});
+
+test("known songs that come back count towards their artist's fifth", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  const artists = ["A", "B", "C", "D", "E", "F"];
+  songsOf(db, artists, 200);
+  const avoid = new Map<string, number>();
+  for (const artist of artists)
+    for (let i = 0; i < 10; i++) {
+      playsOf(db, "s:u", artist, `${artist} ${i}`);
+      avoid.set(keyOf({ artist, title: `${artist} ${i}` }), artist < "C" ? 1 : 9);
+    }
+  const songs = blend(
+    listening(db, "s", "s:u", NOW) as Listening,
+    artists.map((artist) => artist.toLowerCase()),
+    50,
+    seeded("x"),
+    {
+      avoid,
+      lane: { day: 10, unheard: [], others: new Set() },
+    },
+  );
+  for (const artist of artists) expect(songs.filter((item) => item.artist === artist).length).toBeLessThanOrEqual(10);
+});
+
+test("songs of yesterday's mix stay out of today's while there are others", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  const artists = ["A", "B", "C", "D", "E", "F"];
+  songsOf(db, artists, 40);
+  const avoid = new Map<string, number>();
+  for (const artist of artists)
+    for (let i = 0; i < 20; i++) {
+      if (i < 10) playsOf(db, "s:u", artist, `${artist} ${i}`);
+      avoid.set(keyOf({ artist, title: `${artist} ${i}` }), 9);
+    }
+  const songs = blend(
+    listening(db, "s", "s:u", NOW) as Listening,
+    artists.map((artist) => artist.toLowerCase()),
+    50,
+    seeded("x"),
+    { avoid, lane: { day: 10, unheard: [], others: new Set() } },
+  );
+  expect(songs).toHaveLength(50);
+  expect(songs.filter((item) => avoid.has(keyOf(item)))).toEqual([]);
+});
+
+test("one artist's songs are counted together, wherever in the mix they come from", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  const artists = ["A", "B", "C", "D", "E"];
+  songsOf(db, [...artists, "Relative"], 60);
+  const avoid = new Map<string, number>();
+  for (const artist of artists) {
+    heard(db, "s:u", [artist, "Relative"], 1);
+    for (let i = 0; i < 10; i++) {
+      playsOf(db, "s:u", artist, `${artist} ${i}`);
+      avoid.set(keyOf({ artist, title: `${artist} ${i}` }), 9);
+    }
+  }
+  for (let i = 0; i < 20; i++) playsOf(db, "s:u", "Relative", `Relative ${i}`);
+  const songs = blend(
+    listening(db, "s", "s:u", NOW) as Listening,
+    artists.map((artist) => artist.toLowerCase()),
+    50,
+    seeded("x"),
+    { avoid, reserve: ["relative"], lane: { day: 10, unheard: [], others: new Set() } },
+  );
+  expect(songs).toHaveLength(50);
+  expect(songs.filter((item) => item.artist === "Relative").length).toBeLessThanOrEqual(10);
+});
+
+test("the daylist stays off the songs of the daily mixes while there are others", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  songsOf(db, ["Seed"], 200);
+  heard(db, "s:u", ["Seed"], 80);
+  const made = madeForYou(db, "s", "s:u", { day: 20_000, hour: new Date(NOW).getUTCHours(), tzMinutes: 0 }, NOW);
+  const daylist = made.find((mix) => mix.id === "daylist")?.songs ?? [];
+  const mixed = new Set(made.filter((mix) => mix.id.startsWith("daily-")).flatMap((mix) => mix.songs.map(keyOf)));
+  expect(daylist.length).toBeGreaterThan(20);
+  expect(daylist.filter((item) => mixed.has(keyOf(item)))).toEqual([]);
+});
+
+test("a song you never played stays away for more than a week when the library is big enough", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  index(
+    db,
+    Array.from({ length: 420 }, (_, i) => song(`h${i}`, "Hurt", `Song ${i}`)),
+  );
+  playsOf(db, "s:u", "Hurt", "Song 0");
+  const unheard = Array.from({ length: 8 }, (_, i) => idsOn(db, "s:u", 20_000 + i).filter((id) => id !== "h0")).flat();
+  expect(new Set(unheard).size).toBe(unheard.length);
 });
 
 test("one artist takes at most a fifth of a mix while others have songs left", () => {
@@ -577,8 +677,8 @@ const withOutsiders = (db: ReturnType<typeof openLibraryDb>) => {
   const near = ["N1", "N2", "N3", "N4", "N5"];
   songsOf(db, ["Seed", ...near, "Outer1", "Outer2"], 100);
   for (let i = 0; i < 10; i++) heard(db, "s:u", ["Seed", ...near], 1, i);
-  heard(db, "s:u", ["Seed", "Outer1"], 1, 90);
-  heard(db, "s:u", ["Seed", "Outer2"], 1, 91);
+  heard(db, "s:u", ["N1", "Outer1"], 1, 90);
+  heard(db, "s:u", ["N1", "Outer2"], 1, 91);
   for (let i = 10; i < 90; i++) heard(db, "s:u", ["Seed"], 1, i);
 };
 const byArtist = <T extends { artist?: string }>(mix: { songs: T[] } | undefined, prefix: string) =>
