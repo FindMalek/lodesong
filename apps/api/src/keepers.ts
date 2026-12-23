@@ -12,7 +12,6 @@ interface RawPlaylist {
 
 export interface Verdict {
   wanted: Set<string>;
-
   unread: Set<string>;
 }
 

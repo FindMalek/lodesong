@@ -113,7 +113,7 @@ export class FreshMusic {
           if (await this.deps.trials.keep(recording)) this.set(find.key, { state: "kept" });
         } else if (!reason && !unread.has(song) && find.shown !== null && now - find.shown >= TRIAL_MS) {
           // Stays on trial until Lyterion says the recording is gone, so a removal that failed is asked again.
-          const { unchecked } = await this.deps.trials.remove(recording, checked);
+          const { unchecked } = await this.deps.trials.remove(recording, checked, (find.landed ?? DAY) - DAY);
           if (unchecked.length)
             reason = `${unchecked.join(", ")} used navidrome since a song came, and their likes can't be read until they sign in here`;
         }
