@@ -329,12 +329,11 @@ test("new releases by followed artists come first, not ones already asked for or
   release("1", "Out", on(-5), null);
   release("2", "Handed", on(-5), NOW);
   release("3", "Later", on(20), null);
-  DEEZER["/search"] = ["Out", "Handed", "Later"].map((title, i) => ({
-    id: 500 + i,
-    title,
-    artist: { name: "Followed" },
-    album: { title },
-  }));
+  DEEZER["/search"] = [
+    { id: 498, title: "Out", artist: { name: "Followed Tribute" }, album: { title: "Out" } },
+    { id: 499, title: "Older", artist: { name: "Followed" }, album: { title: "Best Of" } },
+    ...["Out", "Handed", "Later"].map((title, i) => ({ id: 500 + i, title, artist: { name: "Followed" }, album: { title } })),
+  ];
   await music.tick(NOW);
   delete DEEZER["/search"];
   expect(
@@ -342,4 +341,20 @@ test("new releases by followed artists come first, not ones already asked for or
       .filter((find) => find.near === "followed")
       .map((find) => find.title),
   ).toEqual(["Out"]);
+});
+
+test("a song being removed comes back when the likes can't all be read, and a like then keeps it", async () => {
+  const people: Record<string, Person> = { u: {} };
+  const { db, music, finds, removed } = setup(people);
+  onTrial(db);
+  always(music);
+  const state = () => [removed.length, finds()[0]?.state];
+  await music.tick(NOW);
+  expect(state()).toEqual([1, "leaving"]);
+  (music as unknown as { deps: { accounts: () => string[] } }).deps.accounts = () => ["s:u", "s:signed-out"];
+  await music.tick(NOW + DAY);
+  expect(state()).toEqual([1, "trial"]);
+  people.u = { starred: [NEW] };
+  await music.tick(NOW + 2 * DAY);
+  expect(state()).toEqual([1, "kept"]);
 });
