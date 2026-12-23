@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { openLibraryDb } from "./db";
 import { recordPlay } from "./history";
-import { isMadeForYou } from "./made-for-you";
+import { holdsTrials } from "./made-for-you";
 import { blend, dailyMixes, keyOf, type Listening, listening, madeForYou, mixesVersion, nearToday, seeded } from "./mixes";
 import { changeSong } from "./prefs";
 import { setFollow } from "./releases";
@@ -1009,5 +1009,5 @@ test("a song on trial is in fresh finds and in one daily mix on one day, near wh
   expect(holding(first, "n3")).toEqual([]);
   expect(on(20_000).map((mix) => mix.songs)).toEqual(first.map((mix) => mix.songs));
   expect(holding(on(20_001), "n1").map((mix) => mix.id)).toEqual(["fresh-finds"]);
-  for (const mix of first.filter((item) => !item.id.startsWith("mood"))) expect(isMadeForYou(mix.name)).toBe(true);
+  for (const mix of holding(first, "n1")) expect(holdsTrials(mix.name)).toBe(true);
 });

@@ -94,7 +94,7 @@ export class FreshMusic {
   }
 
   private async settleTrials(now: number): Promise<void> {
-    const all = this.finds("trial");
+    const all = [...this.finds("trial"), ...this.finds("leaving")];
     // All together, so what one pass finds in the way is the whole reason, and a later pass clears it.
     if (!all.some((find) => now - find.checked >= CHECK_EVERY_MS)) return;
     for (const find of all) this.set(find.key, { checked: now });
@@ -112,7 +112,7 @@ export class FreshMusic {
       const { wanted, unread, checked, paused } = await this.wanted(server, open);
       let reason = paused;
       for (const find of open) {
-        this.set(find.key, { song_id: find.song_id });
+        this.set(find.key, { song_id: find.song_id, state: "trial" });
         const recording = find.recording_id as string;
         const song = find.song_id as string;
         if (wanted.has(song)) {
@@ -125,7 +125,8 @@ export class FreshMusic {
           );
           if (unchecked.length)
             reason = `${unchecked.join(", ")} used navidrome since a song came, and their likes can't be read until they sign in here`;
-          else if (!asked) reason = "lyterion couldn't remove a song";
+          else if (asked) this.set(find.key, { state: "leaving" });
+          else reason = "lyterion couldn't remove a song";
         }
       }
       if (reason) reasons.push(reason);
@@ -147,6 +148,8 @@ export class FreshMusic {
     for (const account of new Set([...this.deps.accounts(), ...finds.map((find) => find.account)])) {
       const [on, user] = split(account);
       if (on !== server) continue;
+      const theirFind = finds.some((find) => find.account === account);
+      if (!theirFind && this.deps.ignored.some((name) => name.toLowerCase() === user.toLowerCase())) continue;
       const credentials = this.deps.credentials(server, user);
       const theirs = credentials && (await wantedBy(upstream, credentials, songs));
       if (!theirs) {
@@ -157,8 +160,8 @@ export class FreshMusic {
       for (const id of theirs.wanted) wanted.add(id);
       for (const id of theirs.unread) unread.add(id);
     }
-    const noted = db.query<{ song_id: string }, []>("select distinct song_id from moments").all();
-    for (const row of noted) if (songs.includes(row.song_id)) wanted.add(row.song_id);
+    const noted = db.query<{ account: string; song_id: string }, []>("select distinct account, song_id from moments").all();
+    for (const row of noted) if (split(row.account)[0] === server && songs.includes(row.song_id)) wanted.add(row.song_id);
     return { wanted, unread, checked, paused };
   }
 
@@ -170,7 +173,7 @@ export class FreshMusic {
     const open =
       db
         .query<{ n: number }, [string]>(
-          "select count(*) as n from fetched_songs where account = ? and state in ('wanted', 'asked', 'trial')",
+          "select count(*) as n from fetched_songs where account = ? and state in ('wanted', 'asked', 'trial', 'leaving')",
         )
         .get(account)?.n ?? 0;
     const room = Math.min(PER_PLAN, MAX_OPEN - open);
@@ -222,14 +225,17 @@ export class FreshMusic {
       picks.push({ track, near });
     };
 
-    const out = newReleases(db, account, now).filter((release) => !release.requested && Date.parse(release.date) <= now);
-    for (const release of out.slice(0, RELEASES_ASKED)) {
+    const random = seeded(`${account}:${now}`);
+    const shuffled = newReleases(db, account, now)
+      .filter((release) => !release.requested && Date.parse(release.date) <= now)
+      .map((release) => ({ ...release, order: random() }))
+      .sort((a, b) => a.order - b.order);
+    for (const release of shuffled.slice(0, RELEASES_ASKED)) {
       if (picks.length >= Math.min(FROM_RELEASES, room)) break;
       const track = await deezer.fromRelease(release.artist, release.title);
       if (track && !owned.has(keyOf(track.artist, track.title))) add(track, normalize(release.artist));
     }
 
-    const random = seeded(`${account}:${now}`);
     const seeds = db
       .query<{ artist: string; n: number }, [string, number]>(
         `select json_extract(song, '$.artist') as artist, count(*) as n from plays

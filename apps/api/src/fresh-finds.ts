@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 
-type FindState = "wanted" | "asked" | "trial" | "kept" | "gone";
+type FindState = "wanted" | "asked" | "trial" | "leaving" | "kept" | "gone";
 
 export interface Find {
   key: string;
@@ -39,11 +39,11 @@ export function createFindTables(db: Database): void {
 
 const LEAVING_MS = 2 * 86_400_000;
 
-/** Songs on trial on a server, whoever they were fetched for, and the ones just removed that the index still lists. */
+/** Songs on trial on a server, whoever they were fetched for, and the ones removed (`leaving` until Lyterion says `gone`) that the index still lists. */
 export const trials = (db: Database, server: string, now: number): Find[] =>
   db
     .query<Find, [number]>(
-      "select * from fetched_songs where song_id is not null and (state = 'trial' or (state = 'gone' and checked > ?)) order by landed desc, key",
+      "select * from fetched_songs where song_id is not null and (state in ('trial', 'leaving') or (state = 'gone' and checked > ?)) order by landed desc, key",
     )
     .all(now - LEAVING_MS)
     .filter((find) => find.account.startsWith(`${server}:`));
@@ -73,7 +73,7 @@ export const pausedReason = (db: Database): string | null =>
 /** `FRESH_MUSIC` is off: the songs on trial stay, and get a whole week again if it is switched back on. */
 export function freeze(db: Database): void {
   createFindTables(db);
-  db.run("update fetched_songs set shown = null where state = 'trial'");
+  db.run("update fetched_songs set shown = null, state = 'trial' where state in ('trial', 'leaving')");
   setPaused(db, "`FRESH_MUSIC` is off");
 }
 

@@ -1,15 +1,4 @@
 export const FRESH_FINDS = "fresh finds";
 
-const NAMES = new Set([
-  "discover weekly",
-  "release radar",
-  "on this day",
-  "daylist",
-  FRESH_FINDS,
-  "focus mix",
-  "late night mix",
-  "energy mix",
-]);
-
-/** The playlists lodesong saves by itself: a song in one of these wasn't put there by anybody. */
-export const isMadeForYou = (name: string): boolean => NAMES.has(name) || /^daily mix [1-6]$/.test(name) || name.endsWith(" · weekly");
+/** The playlists lodesong puts songs on trial in, rewritten in place by name. Being in any other one keeps a song. */
+export const holdsTrials = (name: string): boolean => name === FRESH_FINDS || /^daily mix [1-6]$/.test(name);

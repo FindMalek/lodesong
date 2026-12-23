@@ -1,5 +1,5 @@
 import type { Upstream } from "./config";
-import { isMadeForYou } from "./made-for-you";
+import { holdsTrials } from "./made-for-you";
 import { type Credentials, subsonic } from "./subsonic";
 
 const KEEP_RATING = 4;
@@ -42,7 +42,7 @@ export async function wantedBy(upstream: Upstream, credentials: Credentials, son
   for (const playlist of listed.playlists.playlist ?? []) {
     if (typeof playlist.id !== "string" || typeof playlist.name !== "string") return null;
     // `validUntil` is a smart playlist: its rules picked the song, not a person.
-    if (isMadeForYou(playlist.name) || playlist.validUntil) continue;
+    if (holdsTrials(playlist.name) || playlist.validUntil) continue;
     const found = await subsonic<{ playlist?: { entry?: { id?: unknown }[] } }>(upstream, credentials, "getPlaylist", { id: playlist.id });
     if (!found?.playlist) return null;
     for (const entry of found.playlist.entry ?? []) if (typeof entry.id === "string" && songs.includes(entry.id)) wanted.add(entry.id);

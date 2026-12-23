@@ -164,7 +164,7 @@ async function verdict(
 }
 
 test("a song nobody kept leaves a week after it was offered, even though lodesong's own playlists hold it", async () => {
-  const playlists = ["fresh finds", "daily mix 1", "focus mix"].map((name) => ({ name, songs: [NEW] }));
+  const playlists = ["fresh finds", "daily mix 1"].map((name) => ({ name, songs: [NEW] }));
   expect(await verdict({ u: { playlists } })).toBe("removed");
   expect(await verdict({ u: { playlists: [{ name: "recent", songs: [NEW], validUntil: "2026" }] } })).toBe("removed");
 });
@@ -174,10 +174,15 @@ test("a like, a liked album, a good rating, a playlist or a moment keeps it, who
   expect(await verdict({ u: { albums: [`al-${NEW}`] } })).toBe("kept");
   expect(await verdict({ u: { ratings: { [NEW]: 4 } } })).toBe("kept");
   expect(await verdict({ u: { playlists: [{ name: "daily mix 1 favourites", songs: [NEW] }] } })).toBe("kept");
+  for (const name of ["roadtrip · weekly", "focus mix", "Daily Mix 1"])
+    expect(await verdict({ u: { playlists: [{ name, songs: [NEW] }] } })).toBe("kept");
   expect(await verdict({ u: {}, other: { starred: [NEW] } })).toBe("kept");
   const moment = (db: ReturnType<typeof openLibraryDb>) =>
     db.run(`insert into moments (account, song_id, song, at, created) values ('s:u', '${NEW}', '{}', 1, 1)`);
   expect(await verdict({ u: {} }, { before: moment })).toBe("kept");
+  const elsewhere = (db: ReturnType<typeof openLibraryDb>) =>
+    db.run(`insert into moments (account, song_id, song, at, created) values ('t:u', '${NEW}', '{}', 1, 1)`);
+  expect(await verdict({ u: {} }, { before: elsewhere })).toBe("removed");
 });
 
 test("nothing leaves while anybody's likes or playlists can't be read, before its week is over, or before it was offered", async () => {
@@ -265,6 +270,12 @@ test("a service account can be left out, and a removal lyterion refuses says so"
   always(indexer.music);
   await indexer.music.tick(NOW);
   expect(indexer.removed).toEqual(["wish-trial-1"]);
+  expect(indexer.finds()[0]?.state).toBe("leaving");
+  const unreadable = setup({ u: {}, indexer: { fails: "getStarred2" } }, { ignored: ["Indexer"] });
+  onTrial(unreadable.db);
+  always(unreadable.music);
+  await unreadable.music.tick(NOW);
+  expect(unreadable.removed).toEqual(["wish-trial-1"]);
   const broken = setup({ u: {} }, { lyterionFails: true });
   onTrial(broken.db);
   always(broken.music);
@@ -304,4 +315,31 @@ test("a song lyterion has no answer for doesn't make every pass a full one", asy
   await music.tick(NOW);
   await music.tick(NOW + 10 * 60_000);
   expect(asked).toBe(1);
+});
+
+test("new releases by followed artists come first, not ones already asked for or still to come", async () => {
+  const { db, music, finds } = setup({ u: {} });
+  const release = (id: string, title: string, date: string, handed: number | null) =>
+    db
+      .query("insert into release_groups (id, mbid, title, kind, date, seen, handed) values (?, 'm', ?, 'Single', ?, ?, ?)")
+      .run(id, title, date, NOW, handed);
+  db.run("insert into followed_artists (key, account, name, status) values ('followed', 's:u', 'Followed', 'pinned')");
+  db.run(`insert into artist_mbids (key, name, mbid, checked) values ('followed', 'Followed', 'm', ${NOW})`);
+  const on = (days: number) => new Date(NOW + days * DAY).toISOString().slice(0, 10);
+  release("1", "Out", on(-5), null);
+  release("2", "Handed", on(-5), NOW);
+  release("3", "Later", on(20), null);
+  DEEZER["/search"] = ["Out", "Handed", "Later"].map((title, i) => ({
+    id: 500 + i,
+    title,
+    artist: { name: "Followed" },
+    album: { title },
+  }));
+  await music.tick(NOW);
+  delete DEEZER["/search"];
+  expect(
+    finds()
+      .filter((find) => find.near === "followed")
+      .map((find) => find.title),
+  ).toEqual(["Out"]);
 });
