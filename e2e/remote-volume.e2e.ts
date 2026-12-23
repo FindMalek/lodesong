@@ -5,7 +5,7 @@ import { expect, fakeMediaClock, signIn, test } from "./fixtures";
 // Two tabs of one account joined through the real DeviceHub, as the server does with ONE_SESSION on.
 const hub = new DeviceHub();
 
-async function join(page: Page, account = "e2e:volume", asleep = () => false): Promise<void> {
+async function join(page: Page, account = "e2e:volume", asleep = () => false, lag = () => 0): Promise<void> {
   await page.addInitScript(fakeMediaClock);
   await page.route("**/auth/session", async (route) => {
     const response = await route.fetch();
@@ -18,7 +18,7 @@ async function join(page: Page, account = "e2e:volume", asleep = () => false): P
       name: url.searchParams.get("name") ?? "",
       session: "e2e",
       send: (message: string) => {
-        if (!asleep()) ws.send(message);
+        if (!asleep()) setTimeout(() => ws.send(message), lag());
       },
       close: () => ws.close(),
     };
@@ -85,6 +85,35 @@ test("play lands here when the device that had the song is asleep", async ({ pag
   await other.getByRole("contentinfo").getByRole("button", { name: "play", exact: true }).click();
   await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeHidden({ timeout: 10_000 });
   await expect(other.getByRole("contentinfo").getByRole("button", { name: "pause" })).toBeVisible();
+});
+
+test("a pause pressed while the song is on its way here wins", async ({ page, context }) => {
+  let asleep = false;
+  let lag = 0;
+  await join(page, "e2e:on-its-way", () => asleep);
+  await signIn(page);
+  await page.goto("/album/al-26");
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  const other = await context.newPage();
+  await join(
+    other,
+    "e2e:on-its-way",
+    () => false,
+    () => lag,
+  );
+  await other.goto("/");
+  await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("contentinfo").getByRole("button", { name: "pause" }).click();
+  await expect(other.getByRole("contentinfo").getByRole("button", { name: "play", exact: true })).toBeVisible();
+  asleep = true;
+  lag = 3000;
+  const there = other.getByRole("contentinfo");
+  await there.getByRole("button", { name: "play", exact: true }).click();
+  await other.waitForTimeout(4000);
+  await there.getByRole("button", { name: "pause" }).click();
+  await expect(other.getByRole("button", { name: /^devices, playing on / })).toBeHidden({ timeout: 10_000 });
+  await other.waitForTimeout(500);
+  await expect(there.getByRole("button", { name: "play", exact: true })).toBeVisible();
 });
 
 test("a pause lands here, paused, when the device that was playing fell asleep", async ({ page, context }) => {
