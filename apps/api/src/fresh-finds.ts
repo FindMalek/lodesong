@@ -50,6 +50,7 @@ export const trials = (db: Database, server: string, now: number): Find[] =>
 
 /** The week a song has starts the first time it is offered, not when it lands: someone away for a month misses nothing. */
 export function markShown(db: Database, account: string, songIds: string[], now: number): void {
+  if (pausedReason(db)) return;
   const mark = db.query("update fetched_songs set shown = ? where account = ? and song_id = ? and state = 'trial' and shown is null");
   for (const id of songIds) mark.run(now, account, id);
 }
@@ -68,6 +69,13 @@ const PAUSED = "fresh-music-paused";
 
 export const pausedReason = (db: Database): string | null =>
   db.query<{ value: string }, [string]>("select value from meta where key = ?").get(PAUSED)?.value || null;
+
+/** `FRESH_MUSIC` is off: the songs on trial stay, and get a whole week again if it is switched back on. */
+export function freeze(db: Database): void {
+  createFindTables(db);
+  db.run("update fetched_songs set shown = null where state = 'trial'");
+  setPaused(db, "`FRESH_MUSIC` is off");
+}
 
 export const setPaused = (db: Database, reason: string): void => {
   db.query("insert or replace into meta (key, value) values (?, ?)").run(PAUSED, reason);

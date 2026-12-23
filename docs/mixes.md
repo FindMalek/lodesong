@@ -52,11 +52,12 @@ They are in the **fresh finds** mix, and each slips into one daily mix on one da
   ordinary song in your library, for good, also if you take the like away later.
 - **Do nothing** and it is removed a week after it first showed on your home, so a holiday costs you nothing.
 
-Only songs fetched this way can ever be removed. The likes and playlists of everyone signed in count, and anyone who
-listened since the song came. If one of them can't be read, nothing is removed and fresh finds says why. Playlists
-lodesong saves itself (the mixes on this page) and smart playlists don't count as keeping. Someone who only uses
-another Subsonic app and never signed in here isn't seen, so sign them in once. A removed song stays in
+Only songs fetched this way can ever be removed. The likes and playlists of everyone signed in count. If one of them can't be
+read, or someone else used Navidrome since a song came (with another app, or signed out here), nothing is removed and
+fresh finds says who has to sign in. Playlists
+lodesong saves itself (the mixes on this page) and smart playlists don't count as keeping. A removed song stays in
 `lyterion/.removed` in your music folder for 30 days, in case you want it back.
+Switching `FRESH_MUSIC` off leaves the songs on trial where they are; switched on again, each gets a whole week.
 
 ## Playlists from a prompt
 

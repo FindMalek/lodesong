@@ -39,7 +39,9 @@ export class LyterionTrials {
     return (await this.post<{ kept?: boolean }>("trial/keep", { recordingId })).body?.kept === true;
   }
 
-  async remove(recordingId: string): Promise<boolean> {
-    return (await this.post<{ asked?: boolean }>("trial/remove", { recordingId })).body?.asked === true;
+  /** `checked` is whose likes were read. Lyterion refuses, and answers who is missing, when someone else used Navidrome since the song came. */
+  async remove(recordingId: string, checked: string[]): Promise<{ unchecked: string[] }> {
+    const { body } = await this.post<{ unchecked?: string[] }>("trial/remove", { recordingId, checked });
+    return { unchecked: body?.unchecked ?? [] };
   }
 }

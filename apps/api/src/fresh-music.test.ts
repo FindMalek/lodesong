@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { openLibraryDb } from "./db";
 import { Deezer } from "./deezer";
-import { type Find, markShown } from "./fresh-finds";
+import { type Find, freeze, markShown } from "./fresh-finds";
 import { FreshMusic } from "./fresh-music";
 import { recordPlay } from "./history";
 import { LyterionTrials } from "./lyterion-trials";
@@ -69,7 +69,7 @@ const deezer = new Deezer((async (input: string) => {
   return Response.json({ data });
 }) as unknown as typeof fetch);
 
-function setup(people: Record<string, Person>, { signedIn = Object.keys(people), busyEvery = 0 } = {}) {
+function setup(people: Record<string, Person>, { signedIn = Object.keys(people), busyEvery = 0, active = [] as string[] } = {}) {
   const db = openLibraryDb(":memory:");
   createIndexTables(db);
   for (const [artist, title] of [
@@ -82,10 +82,11 @@ function setup(people: Record<string, Person>, { signedIn = Object.keys(people),
   recordPlay(db, "s:u", "", { song: { id: "One", artist: "Hurt", title: "One" }, started: NOW - DAY, listened: 200, finished: true });
   const calls: string[] = [];
   const files = new Map<string, string>();
+  const removed: string[] = [];
   let asked = 0;
   const lyterion = (async (url: string, init: RequestInit) => {
     const path = url.split("/player/")[1] as string;
-    const body = JSON.parse(String(init.body)) as { input?: string; recordingId?: string };
+    const body = JSON.parse(String(init.body)) as { input?: string; recordingId?: string; checked?: string[] };
     const id = body.recordingId ?? "";
     calls.push(`${path} ${body.input ?? id}`);
     if (path === "trial") {
@@ -96,7 +97,12 @@ function setup(people: Record<string, Person>, { signedIn = Object.keys(people),
     }
     if (path === "wishlist/status")
       return Response.json(files.has(id) ? { status: "placed", songId: files.get(id) } : { status: "gone", stage: "gone" });
-    if (path === "trial/remove") files.delete(id);
+    if (path === "trial/remove") {
+      const unchecked = active.filter((user) => !body.checked?.includes(user));
+      if (unchecked.length) return Response.json({ asked: false, unchecked });
+      files.delete(id);
+      removed.push(id);
+    }
     return Response.json({ kept: true, asked: true });
   }) as unknown as typeof fetch;
   const music = new FreshMusic({
@@ -110,15 +116,20 @@ function setup(people: Record<string, Person>, { signedIn = Object.keys(people),
   });
   const finds = () => db.query<Find, []>("select * from fetched_songs order by rowid").all();
   const did = (path: string) => calls.filter((call) => call.startsWith(`${path} `)).map((call) => call.split(" ")[1]);
-  return { db, music, finds, did };
+  return { db, music, finds, did, removed };
 }
 
 /** One song on trial, offered on the first day, with the next look a week later. */
 async function aWeekLater(
   people: Record<string, Person>,
-  { signedIn = Object.keys(people), offered = true, after = 7 * DAY }: { signedIn?: string[]; offered?: boolean; after?: number } = {},
+  {
+    signedIn = Object.keys(people),
+    offered = true,
+    after = 7 * DAY,
+    active,
+  }: { signedIn?: string[]; offered?: boolean; after?: number; active?: string[] } = {},
 ) {
-  const made = setup(people, { signedIn });
+  const made = setup(people, { signedIn, active });
   made.db.run(`insert into fetched_songs (key, account, artist, title, near, input, recording_id, song_id, state, landed)
     values ('x|hit', 's:u', 'X', 'Hit', 'hurt', '', 'wish-trial-1', '${NEW}', 'asked', null)`);
   made.db.run(`insert into meta (key, value) values ('fresh-music-planned:s:u', '${NOW + 30 * DAY}')`);
@@ -127,16 +138,22 @@ async function aWeekLater(
 
 async function verdict(
   people: Record<string, Person>,
-  options: { signedIn?: string[]; offered?: boolean; after?: number; before?: (db: ReturnType<typeof openLibraryDb>) => void } = {},
+  options: {
+    signedIn?: string[];
+    offered?: boolean;
+    after?: number;
+    active?: string[];
+    before?: (db: ReturnType<typeof openLibraryDb>) => void;
+  } = {},
 ) {
-  const { db, music, finds, did, offered, after } = await aWeekLater(people, options);
+  const { db, music, finds, removed, offered, after } = await aWeekLater(people, options);
   const trials = (music as unknown as { deps: { trials: LyterionTrials } }).deps.trials;
   trials.status = async () => ({ status: "placed", songId: NEW });
   await music.tick(NOW);
   if (offered) markShown(db, "s:u", [NEW], NOW);
   options.before?.(db);
   await music.tick(NOW + after);
-  return did("trial/remove").length ? "removed" : finds()[0]?.state === "kept" ? "kept" : "waits";
+  return removed.length ? "removed" : finds()[0]?.state === "kept" ? "kept" : "waits";
 }
 
 test("a song nobody kept leaves a week after it was offered, even though lodesong's own playlists hold it", async () => {
@@ -161,12 +178,16 @@ test("nothing leaves while anybody's likes or playlists can't be read, before it
     expect(
       await verdict({ u: { playlists: [{ name: "mine", songs: [] }] }, other: { fails, playlists: [{ name: "x", songs: [] }] } }),
     ).toBe("waits");
-  const guest = (db: ReturnType<typeof openLibraryDb>) =>
-    recordPlay(db, "s:guest", "", { song: { id: NEW, artist: "X", title: "Hit" }, started: NOW + DAY, listened: 200, finished: true });
-  expect(await verdict({ u: {} }, { before: guest })).toBe("waits");
+  expect(await verdict({ u: {} }, { active: ["u", "partner"] })).toBe("waits");
+  expect(await verdict({ u: {} }, { active: ["u"] })).toBe("removed");
+  expect(await verdict({ u: {} }, { before: freeze })).toBe("waits");
   expect(await verdict({ u: {} }, { signedIn: [] })).toBe("waits");
   expect(await verdict({ u: {} }, { after: 6 * DAY })).toBe("waits");
   expect(await verdict({ u: {} }, { offered: false, after: 60 * DAY })).toBe("waits");
+});
+
+test("a like still keeps a song while somebody else's can't be read", async () => {
+  expect(await verdict({ u: { starred: [NEW] }, other: { fails: "getStarred2" } })).toBe("kept");
 });
 
 test("a batch arrives one song at a time through a busy lyterion, by artists that aren't owned or unfollowed", async () => {

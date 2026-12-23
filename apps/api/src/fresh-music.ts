@@ -3,7 +3,7 @@ import { normalize } from "@lodesong/shared/normalize";
 import type { Upstream } from "./config";
 import type { Deezer, DeezerTrack } from "./deezer";
 import { createFindTables, type Find, setPaused } from "./fresh-finds";
-import { wantedBy } from "./keepers";
+import { type Verdict, wantedBy } from "./keepers";
 import type { LyterionTrials } from "./lyterion-trials";
 import { seeded } from "./mixes";
 import { newReleases } from "./releases";
@@ -17,6 +17,7 @@ const PLAN_EVERY_MS = 3.5 * DAY;
 const PER_PLAN = 6;
 const MAX_OPEN = 18;
 const FROM_RELEASES = 3;
+const RELEASES_ASKED = 10;
 const TRIAL_MS = 7 * DAY;
 const CHECK_EVERY_MS = 6 * HOUR;
 const SEEDS = 12;
@@ -48,6 +49,7 @@ export class FreshMusic {
   }
 
   start(): void {
+    setPaused(this.deps.db, "");
     this.timer = setInterval(() => void job("fresh music", () => this.tick()), TICK_MS);
     this.timer.unref();
   }
@@ -101,48 +103,52 @@ export class FreshMusic {
         else if (status?.status === "placed" && status.songId) open.push({ ...find, song_id: status.songId });
       }
       if (!open.length) continue;
-      const answer = await this.wanted(server, open);
-      if ("paused" in answer) {
-        setPaused(this.deps.db, answer.paused);
-        console.warn(`fresh music: nothing is removed for now, ${answer.paused}`);
-        continue;
-      }
-      setPaused(this.deps.db, "");
+      const { wanted, unread, checked, paused } = await this.wanted(server, open);
+      let reason = paused;
       for (const find of open) {
         this.set(find.key, { song_id: find.song_id, checked: now });
         const recording = find.recording_id as string;
-        if (answer.wanted.has(find.song_id as string)) {
+        const song = find.song_id as string;
+        if (wanted.has(song)) {
           if (await this.deps.trials.keep(recording)) this.set(find.key, { state: "kept" });
-        } else if (find.shown !== null && now - find.shown >= TRIAL_MS) await this.deps.trials.remove(recording);
-        // Stays on trial until Lyterion says the recording is gone, so a removal that failed is asked again.
+        } else if (!reason && !unread.has(song) && find.shown !== null && now - find.shown >= TRIAL_MS) {
+          // Stays on trial until Lyterion says the recording is gone, so a removal that failed is asked again.
+          const { unchecked } = await this.deps.trials.remove(recording, checked);
+          if (unchecked.length)
+            reason = `${unchecked.join(", ")} used navidrome since a song came, and their likes can't be read until they sign in here`;
+        }
       }
+      setPaused(this.deps.db, reason);
+      if (reason) console.warn("fresh music: nothing is removed for now, somebody's likes or playlists can't be read");
     }
   }
 
-  private async wanted(server: string, finds: Find[]): Promise<{ wanted: Set<string> } | { paused: string }> {
+  /** Keeps what it could read even when `paused`, so a like is never lost to someone else's being unreadable. */
+  private async wanted(server: string, finds: Find[]): Promise<Verdict & { checked: string[]; paused: string }> {
     const { db } = this.deps;
-    const upstream = this.deps.upstreams.find((item) => item.id === server);
-    if (!upstream) return { paused: "its server isn't set up any more" };
-    const songs = finds.map((find) => find.song_id as string);
-    const since = Math.min(...finds.map((find) => find.landed ?? 0));
-    const listeners = db
-      .query<{ account: string }, [number]>("select distinct account from plays where started >= ?")
-      .all(since)
-      .map((row) => row.account);
-    const accounts = new Set([...this.deps.accounts(), ...listeners, ...finds.map((find) => find.account)]);
     const wanted = new Set<string>();
-    for (const account of accounts) {
+    const unread = new Set<string>();
+    const checked: string[] = [];
+    let paused = "";
+    const upstream = this.deps.upstreams.find((item) => item.id === server);
+    if (!upstream) return { wanted, unread, checked, paused: "its server isn't set up any more" };
+    const songs = finds.map((find) => find.song_id as string);
+    for (const account of new Set([...this.deps.accounts(), ...finds.map((find) => find.account)])) {
       const [on, user] = split(account);
       if (on !== server) continue;
       const credentials = this.deps.credentials(server, user);
-      if (!credentials) return { paused: "someone who listens here is signed out, so their likes can't be read" };
-      const theirs = await wantedBy(upstream, credentials, songs);
-      if (!theirs) return { paused: "navidrome's likes and playlists couldn't be read" };
-      for (const id of theirs) wanted.add(id);
+      const theirs = credentials && (await wantedBy(upstream, credentials, songs));
+      if (!theirs) {
+        paused = credentials ? "navidrome's likes and playlists couldn't be read" : `${user} is signed out, so their likes can't be read`;
+        continue;
+      }
+      checked.push(user);
+      for (const id of theirs.wanted) wanted.add(id);
+      for (const id of theirs.unread) unread.add(id);
     }
     const noted = db.query<{ song_id: string }, []>("select distinct song_id from moments").all();
     for (const row of noted) if (songs.includes(row.song_id)) wanted.add(row.song_id);
-    return { wanted };
+    return { wanted, unread, checked, paused };
   }
 
   private async plan(account: string, now: number): Promise<void> {
@@ -159,7 +165,6 @@ export class FreshMusic {
     const room = Math.min(PER_PLAN, MAX_OPEN - open);
     if (room <= 0) return;
     const picks = await this.pick(account, room, now);
-    if (!picks.length) return;
     db.transaction(() => {
       for (const { track, near } of picks)
         db.query("insert or ignore into fetched_songs (key, account, artist, title, near, input) values (?, ?, ?, ?, ?, ?)").run(
@@ -170,7 +175,10 @@ export class FreshMusic {
           near,
           `https://www.deezer.com/track/${track.id}`,
         );
-      db.query("insert or replace into meta (key, value) values (?, ?)").run(key, String(now));
+      db.query("insert or replace into meta (key, value) values (?, ?)").run(
+        key,
+        String(picks.length ? now : now - PLAN_EVERY_MS + CHECK_EVERY_MS),
+      );
     })();
   }
 
@@ -204,7 +212,7 @@ export class FreshMusic {
     };
 
     const out = newReleases(db, account, now).filter((release) => !release.requested && Date.parse(release.date) <= now);
-    for (const release of out) {
+    for (const release of out.slice(0, RELEASES_ASKED)) {
       if (picks.length >= Math.min(FROM_RELEASES, room)) break;
       const track = await deezer.fromRelease(release.artist, release.title);
       if (track && !owned.has(keyOf(track.artist, track.title))) add(track, normalize(release.artist));

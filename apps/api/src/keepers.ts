@@ -10,11 +10,17 @@ interface RawPlaylist {
   validUntil?: unknown;
 }
 
+export interface Verdict {
+  wanted: Set<string>;
+
+  unread: Set<string>;
+}
+
 /**
  * Which of `songs` somebody wants to keep: liked, on a liked album, rated 4 or 5, or in a playlist they made.
- * Null when anything at all couldn't be read. Nothing here is cached or cut short, since a miss would remove a song.
+ * A song Navidrome gives no answer for is `unread`. Null when the likes or a playlist couldn't be read. Nothing here is cached or cut short, since a miss would remove a song.
  */
-export async function wantedBy(upstream: Upstream, credentials: Credentials, songs: string[]): Promise<Set<string> | null> {
+export async function wantedBy(upstream: Upstream, credentials: Credentials, songs: string[]): Promise<Verdict | null> {
   const [starred, listed] = await Promise.all([
     subsonic<{ starred2?: { album?: { id: string }[] } }>(upstream, credentials, "getStarred2"),
     subsonic<{ playlists?: { playlist?: RawPlaylist[] } }>(upstream, credentials, "getPlaylists"),
@@ -22,11 +28,15 @@ export async function wantedBy(upstream: Upstream, credentials: Credentials, son
   if (!starred?.starred2 || !listed?.playlists) return null;
   const albums = new Set((starred.starred2.album ?? []).map((album) => album.id));
   const wanted = new Set<string>();
+  const unread = new Set<string>();
   for (const id of songs) {
     const found = await subsonic<{ song?: { starred?: string; userRating?: number; albumId?: string } }>(upstream, credentials, "getSong", {
       id,
     });
-    if (!found?.song) return null;
+    if (!found?.song) {
+      unread.add(id);
+      continue;
+    }
     const { starred: liked, userRating, albumId } = found.song;
     if (liked || (userRating ?? 0) >= KEEP_RATING || (albumId && albums.has(albumId))) wanted.add(id);
   }
@@ -38,5 +48,5 @@ export async function wantedBy(upstream: Upstream, credentials: Credentials, son
     if (!found?.playlist) return null;
     for (const entry of found.playlist.entry ?? []) if (typeof entry.id === "string" && songs.includes(entry.id)) wanted.add(entry.id);
   }
-  return wanted;
+  return { wanted, unread };
 }

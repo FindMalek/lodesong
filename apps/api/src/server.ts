@@ -15,6 +15,7 @@ import { Deezer } from "./deezer";
 import { DeviceHub } from "./devices";
 import { FollowSync } from "./follow-sync";
 import { font } from "./fonts";
+import { freeze } from "./fresh-finds";
 import { FreshMusic } from "./fresh-music";
 import { HealthCheck, UpdateCheck, VERSION } from "./health";
 import { LrcWriter } from "./lrc-writer";
@@ -115,6 +116,7 @@ if (config.freshMusic && config.lyterion && !config.publicDemo)
     accounts: () => sessions.accounts(),
     credentials: (server, user) => sessions.credentials(server, user),
   }).start();
+else freeze(library);
 const followSync = config.lyterion ? new FollowSync(library, config.lyterion, () => sessions.adminAccounts()) : null;
 followSync?.start();
 const covers = new CoverCache(join(config.dataDir, "covers"), config.coverCacheMb * 1024 * 1024);
