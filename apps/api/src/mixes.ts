@@ -91,7 +91,7 @@ export interface Listening {
   sounds: Map<string, { song: Song; key: string; features: Features }[]>;
   genres: Map<string, Set<string>>;
   familiar: number;
-  /** Songs on trial fetched for this account, newest first. No other mix knows them. */
+  /** Songs on trial fetched for this account. No other mix knows them. */
   fresh: { song: Song; near: string; mixed: number | null }[];
   now: number;
 }

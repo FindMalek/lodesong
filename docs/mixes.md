@@ -54,7 +54,8 @@ They are in the **fresh finds** mix, and each slips into one daily mix on one da
 
 Only songs fetched this way can ever be removed. The likes and playlists of everyone signed in count. If one of them can't be
 read, or someone else used Navidrome since a song came (with another app, or signed out here), nothing is removed and
-fresh finds says who has to sign in. Playlists
+fresh finds says who has to sign in. An account nobody listens with (a dashboard, a scrobbler) goes in
+`FRESH_MUSIC_IGNORE`. Playlists
 lodesong saves itself (the mixes on this page) and smart playlists don't count as keeping. A removed song stays in
 `lyterion/.removed` in your music folder for 30 days, in case you want it back.
 Switching `FRESH_MUSIC` off leaves the songs on trial where they are; switched on again, each gets a whole week.

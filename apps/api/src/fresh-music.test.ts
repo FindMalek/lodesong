@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { openLibraryDb } from "./db";
 import { Deezer } from "./deezer";
-import { type Find, freeze, markShown } from "./fresh-finds";
+import { type Find, freeze, markShown, pausedReason } from "./fresh-finds";
 import { FreshMusic } from "./fresh-music";
 import { recordPlay } from "./history";
 import { LyterionTrials } from "./lyterion-trials";
@@ -69,7 +69,10 @@ const deezer = new Deezer((async (input: string) => {
   return Response.json({ data });
 }) as unknown as typeof fetch);
 
-function setup(people: Record<string, Person>, { signedIn = Object.keys(people), busyEvery = 0, active = [] as string[] } = {}) {
+function setup(
+  people: Record<string, Person>,
+  { signedIn = Object.keys(people), busyEvery = 0, active = [] as string[], ignored = [] as string[], lyterionFails = false } = {},
+) {
   const db = openLibraryDb(":memory:");
   createIndexTables(db);
   for (const [artist, title] of [
@@ -83,10 +86,11 @@ function setup(people: Record<string, Person>, { signedIn = Object.keys(people),
   const calls: string[] = [];
   const files = new Map<string, string>();
   const removed: string[] = [];
+  const sinces: number[] = [];
   let asked = 0;
   const lyterion = (async (url: string, init: RequestInit) => {
     const path = url.split("/player/")[1] as string;
-    const body = JSON.parse(String(init.body)) as { input?: string; recordingId?: string; checked?: string[] };
+    const body = JSON.parse(String(init.body)) as { input?: string; recordingId?: string; checked?: string[]; since?: number };
     const id = body.recordingId ?? "";
     calls.push(`${path} ${body.input ?? id}`);
     if (path === "trial") {
@@ -98,6 +102,8 @@ function setup(people: Record<string, Person>, { signedIn = Object.keys(people),
     if (path === "wishlist/status")
       return Response.json(files.has(id) ? { status: "placed", songId: files.get(id) } : { status: "gone", stage: "gone" });
     if (path === "trial/remove") {
+      if (lyterionFails) return new Response("", { status: 500 });
+      sinces.push(body.since ?? 0);
       const unchecked = active.filter((user) => !body.checked?.includes(user));
       if (unchecked.length) return Response.json({ asked: false, unchecked });
       files.delete(id);
@@ -112,11 +118,12 @@ function setup(people: Record<string, Person>, { signedIn = Object.keys(people),
     trials: new LyterionTrials({ url: "http://lyterion", token: "t" }, lyterion),
     admins: () => ["s:u"],
     accounts: () => signedIn.map((user) => `s:${user}`),
+    ignored,
     credentials: (_, user) => (signedIn.includes(user) ? { ...CREDENTIALS, user } : null),
   });
   const finds = () => db.query<Find, []>("select * from fetched_songs order by rowid").all();
   const did = (path: string) => calls.filter((call) => call.startsWith(`${path} `)).map((call) => call.split(" ")[1]);
-  return { db, music, finds, did, removed };
+  return { db, music, finds, did, removed, sinces };
 }
 
 /** One song on trial, offered on the first day, with the next look a week later. */
@@ -131,7 +138,7 @@ async function aWeekLater(
 ) {
   const made = setup(people, { signedIn, active });
   made.db.run(`insert into fetched_songs (key, account, artist, title, near, input, recording_id, song_id, state, landed)
-    values ('x|hit', 's:u', 'X', 'Hit', 'hurt', '', 'wish-trial-1', '${NEW}', 'asked', null)`);
+    values ('x|hit', 's:u', 'X', 'Hit', 'hurt', '', 'wish-trial-1', '${NEW}', 'asked', ${NOW})`);
   made.db.run(`insert into meta (key, value) values ('fresh-music-planned:s:u', '${NOW + 30 * DAY}')`);
   return { ...made, offered, after };
 }
@@ -224,4 +231,50 @@ test("an older lyterion without trials gets nothing for good", async () => {
   await music.tick(NOW);
   expect(finds().map((find) => find.state)).toEqual(["wanted"]);
   db.close();
+});
+
+const onTrial = (db: ReturnType<typeof openLibraryDb>) => {
+  db.run(`insert into fetched_songs (key, account, artist, title, near, input, recording_id, song_id, state, landed, shown)
+    values ('x|hit', 's:u', 'X', 'Hit', 'hurt', '', 'wish-trial-1', '${NEW}', 'trial', ${NOW - 9 * DAY}, ${NOW - 8 * DAY})`);
+  db.run(`insert into meta (key, value) values ('fresh-music-planned:s:u', '${NOW + 30 * DAY}')`);
+};
+const always = (music: FreshMusic) => {
+  (music as unknown as { deps: { trials: LyterionTrials } }).deps.trials.status = async () => ({ status: "placed", songId: NEW });
+};
+
+test("a song whose week is over stays when somebody can't be read, and lyterion is asked about everyone since it was fetched", async () => {
+  const people: Record<string, Person> = { u: {}, other: { fails: "getPlaylists" } };
+  const { db, music, removed, sinces } = setup(people);
+  onTrial(db);
+  always(music);
+  await music.tick(NOW);
+  expect(removed).toEqual([]);
+  expect(pausedReason(db)).toMatch(/couldn't be read/);
+  markShown(db, "s:u", [NEW], NOW);
+  people.other = {};
+  await music.tick(NOW + DAY);
+  expect(removed).toEqual(["wish-trial-1"]);
+  expect(sinces).toEqual([NOW - 10 * DAY]);
+  expect(pausedReason(db)).toBeNull();
+});
+
+test("a service account can be left out, and a removal lyterion refuses says so", async () => {
+  const indexer = setup({ u: {} }, { active: ["u", "indexer"], ignored: ["indexer"] });
+  onTrial(indexer.db);
+  always(indexer.music);
+  await indexer.music.tick(NOW);
+  expect(indexer.removed).toEqual(["wish-trial-1"]);
+  const broken = setup({ u: {} }, { lyterionFails: true });
+  onTrial(broken.db);
+  always(broken.music);
+  await broken.music.tick(NOW);
+  expect(pausedReason(broken.db)).toMatch(/lyterion/);
+});
+
+test("nothing is counted as offered while removals are held back", () => {
+  const { db } = setup({ u: {} });
+  onTrial(db);
+  freeze(db);
+  markShown(db, "s:u", [NEW], NOW);
+  expect(db.query("select shown from fetched_songs").get()).toEqual({ shown: null });
 });

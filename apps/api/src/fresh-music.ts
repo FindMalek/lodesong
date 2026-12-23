@@ -31,6 +31,8 @@ export interface FreshMusicDeps {
   admins: () => string[];
   accounts: () => string[];
   credentials: (server: string, user: string) => Credentials | null;
+  /** Navidrome accounts nobody listens with. */
+  ignored: string[];
 }
 
 const split = (account: string): [string, string] => {
@@ -65,7 +67,7 @@ export class FreshMusic {
       await this.settleAsked(now);
       await this.settleTrials(now);
       for (const account of this.deps.admins()) await this.plan(account, now);
-      await this.handOver();
+      await this.handOver(now);
     } finally {
       this.running = false;
     }
@@ -87,13 +89,15 @@ export class FreshMusic {
       const status = find.recording_id ? await this.deps.trials.status(find.recording_id) : { status: "gone" as const };
       if (!status || status.status === "working") continue;
       if (status.status !== "placed") this.set(find.key, { state: "gone" });
-      else if (status.songId) this.set(find.key, { state: "trial", song_id: status.songId, landed: now });
+      else if (status.songId) this.set(find.key, { state: "trial", song_id: status.songId });
     }
   }
 
   private async settleTrials(now: number): Promise<void> {
     const due = this.finds("trial").filter((find) => now - find.checked >= CHECK_EVERY_MS);
     const byServer = Map.groupBy(due, (find) => split(find.account)[0]);
+    const reasons: string[] = [];
+    let removed = false;
     for (const [server, finds] of byServer) {
       const open: Find[] = [];
       for (const find of finds) {
@@ -113,14 +117,22 @@ export class FreshMusic {
           if (await this.deps.trials.keep(recording)) this.set(find.key, { state: "kept" });
         } else if (!reason && !unread.has(song) && find.shown !== null && now - find.shown >= TRIAL_MS) {
           // Stays on trial until Lyterion says the recording is gone, so a removal that failed is asked again.
-          const { unchecked } = await this.deps.trials.remove(recording, checked, (find.landed ?? DAY) - DAY);
-          if (unchecked.length)
+          const { asked, unchecked } = await this.deps.trials.remove(
+            recording,
+            [...checked, ...this.deps.ignored],
+            (find.landed ?? DAY) - DAY,
+          );
+          if (asked) removed = true;
+          else if (unchecked.length)
             reason = `${unchecked.join(", ")} used navidrome since a song came, and their likes can't be read until they sign in here`;
+          else reason = "lyterion couldn't remove a song";
         }
       }
-      setPaused(this.deps.db, reason);
-      if (reason) console.warn("fresh music: nothing is removed for now, somebody's likes or playlists can't be read");
+      if (reason) reasons.push(reason);
     }
+    const overdue = this.finds("trial").some((find) => find.shown !== null && now - find.shown >= TRIAL_MS);
+    if (reasons.length || removed || !overdue) setPaused(this.deps.db, reasons.join("; "));
+    if (reasons.length) console.warn("fresh music: nothing is removed for now, see fresh finds");
   }
 
   /** Keeps what it could read even when `paused`, so a like is never lost to someone else's being unreadable. */
@@ -239,11 +251,11 @@ export class FreshMusic {
   }
 
   // Lyterion works on a single wish and turns the rest away.
-  private async handOver(): Promise<void> {
+  private async handOver(now: number): Promise<void> {
     const [next] = this.finds("wanted");
     if (!next) return;
     const answer = await this.deps.trials.add(next.input);
     if (answer === "refused") this.set(next.key, { state: "gone" });
-    else if (answer) this.set(next.key, { state: "asked", recording_id: answer.recordingId });
+    else if (answer) this.set(next.key, { state: "asked", recording_id: answer.recordingId, landed: now });
   }
 }

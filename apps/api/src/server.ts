@@ -106,6 +106,10 @@ const releases = musicbrainz
     })
   : null;
 releases?.start();
+const indexAccount = (server: string) =>
+  config.indexUser && config.upstreams[0]?.id === server
+    ? serviceAccount(sessions, config.upstreams[0], { user: config.indexUser, password: config.indexPassword })()
+    : null;
 if (config.freshMusic && config.lyterion && !config.publicDemo)
   new FreshMusic({
     db: library,
@@ -113,8 +117,12 @@ if (config.freshMusic && config.lyterion && !config.publicDemo)
     deezer: new Deezer(),
     trials: new LyterionTrials(config.lyterion),
     admins: () => sessions.adminAccounts(),
-    accounts: () => sessions.accounts(),
-    credentials: (server, user) => sessions.credentials(server, user),
+    accounts: () => [
+      ...sessions.accounts(),
+      ...config.upstreams.flatMap(({ id }) => (indexAccount(id) ? [`${id}:${config.indexUser}`] : [])),
+    ],
+    credentials: (server, user) => sessions.credentials(server, user) ?? (user === config.indexUser ? indexAccount(server) : null),
+    ignored: config.freshMusicIgnore,
   }).start();
 else freeze(library);
 const followSync = config.lyterion ? new FollowSync(library, config.lyterion, () => sessions.adminAccounts()) : null;

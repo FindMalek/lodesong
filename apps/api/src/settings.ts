@@ -115,6 +115,12 @@ const SETTINGS = [
       "`on`: with Lyterion set up, about twelve new songs a week are fetched for each admin (new releases by followed artists, and artists like the ones they play, looked up on Deezer by artist name). They show in **fresh finds** and once in a daily mix, and a week later the ones nobody liked, rated or put in a playlist are removed again. Replaces `RELEASES_AUTO_GET`. See [mixes](mixes.md#fresh-finds).",
   },
   {
+    name: "FRESH_MUSIC_IGNORE",
+    fallback: "",
+    description:
+      "Navidrome accounts nobody listens with (a dashboard, a scrobbler), comma separated. Their likes don't count for `FRESH_MUSIC`; without this, one that never signs in here holds back every removal.",
+  },
+  {
     name: "GROQ_API_KEY",
     fallback: "",
     description:
@@ -240,6 +246,7 @@ export interface Config {
   musicbrainzUrl: string;
   releasesAutoGet: boolean;
   freshMusic: boolean;
+  freshMusicIgnore: string[];
   audiomuseUrl: string | null;
   indexUser: string | undefined;
   indexPassword: string | undefined;
@@ -378,6 +385,10 @@ export function readConfig(env: Env): { config: Config; errors: string[] } {
     musicbrainzUrl,
     releasesAutoGet: flag("RELEASES_AUTO_GET", ["on"], ["off"]),
     freshMusic: flag("FRESH_MUSIC", ["on"], ["off"]),
+    freshMusicIgnore: (get("FRESH_MUSIC_IGNORE") ?? "")
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean),
     audiomuseUrl: audiomuseUrl || null,
     indexUser,
     indexPassword,
