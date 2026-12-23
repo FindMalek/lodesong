@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { openLibraryDb } from "./db";
 import { recordPlay } from "./history";
-import { dailyMixes, keyOf, listening, madeForYou, mixesVersion, nearToday } from "./mixes";
+import { blend, dailyMixes, keyOf, type Listening, listening, madeForYou, mixesVersion, nearToday, seeded } from "./mixes";
 import { changeSong } from "./prefs";
 import { setFollow } from "./releases";
 import { createIndexTables } from "./search-index";
@@ -406,6 +406,30 @@ test("without genre tags a mix still draws on everyone played next to its seed, 
     expect(songs).toHaveLength(50);
     for (const artist of ["Seed", ...friends]) expect(songs.filter((item) => item.artist === artist).length).toBeLessThanOrEqual(10);
   }
+});
+
+test("known songs that come back count towards their artist's fifth", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  const artists = ["A", "B", "C", "D", "E", "F"];
+  songsOf(db, artists, 200);
+  const avoid = new Map<string, number>();
+  for (const artist of artists)
+    for (let i = 0; i < 10; i++) {
+      playsOf(db, "s:u", artist, `${artist} ${i}`);
+      avoid.set(keyOf({ artist, title: `${artist} ${i}` }), artist < "C" ? 1 : 9);
+    }
+  const songs = blend(
+    listening(db, "s", "s:u", NOW) as Listening,
+    artists.map((artist) => artist.toLowerCase()),
+    50,
+    seeded("x"),
+    {
+      avoid,
+      lane: { day: 10, unheard: [], others: new Set() },
+    },
+  );
+  for (const artist of artists) expect(songs.filter((item) => item.artist === artist).length).toBeLessThanOrEqual(10);
 });
 
 test("a song you never played stays away for more than a week when the library is big enough", () => {

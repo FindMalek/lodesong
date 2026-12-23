@@ -28,9 +28,8 @@ const RETRY_MS = [1000, 5000, 15_000, 60_000];
 const VOLUME_MS = 100;
 const VOLUME_PUBLISH_MS = 300;
 const VOLUME_HOLD_MS = 800;
+/** A device that answers a play keeps the song, however slowly it starts; one that says nothing for this long is asleep. */
 const ANSWER_MS = 3000;
-/** It answered but plays nothing yet: loading, or repairing its sound (up to 5 s). */
-const AWAKE_MS = 10_000;
 
 const CLAIM_KEY = "keep-player:device-claim:";
 const CLAIM_MS = 10_000;
@@ -198,12 +197,9 @@ function answer(): void {
 const command = (value: DeviceCommand) => send({ t: "command", command: value });
 
 let takeTimer: ReturnType<typeof setTimeout> | undefined;
-let asked = false;
-/** Play was pressed here: the state handed over still says paused. */
 let playTaken = false;
 
 function takeOver(): void {
-  asked = false;
   if (!remoteOf() || !last || last.state.playing) return;
   playTaken = true;
   send({ t: "transfer", to: sessionState.get().you });
@@ -214,7 +210,6 @@ const REMOTE = {
     player.mirror(playing, player.getPosition());
     command({ action: "toggle", playing });
     clearTimeout(takeTimer);
-    asked = playing;
     if (playing) takeTimer = setTimeout(takeOver, ANSWER_MS);
   },
   next: () => command({ action: "next" }),
@@ -223,7 +218,6 @@ const REMOTE = {
   volume: sendVolume,
   play: (songs: Song[], start: number, options: { shuffle?: boolean; source?: Q.QueueSource }) => {
     clearTimeout(takeTimer);
-    asked = false;
     const from = Math.max(0, start - Math.floor(MAX_PLAY_SONGS / 2));
     const list = songs.slice(from, from + MAX_PLAY_SONGS);
     command({
@@ -289,12 +283,7 @@ function onMessage(message: DeviceServerMessage): void {
     case "state":
       offset = clockOffset(message.now, Date.now());
       last = { state: message.state, stamped: message.stamped };
-      if (message.state.playing) clearTimeout(takeTimer);
-      if (asked) {
-        asked = false;
-        clearTimeout(takeTimer);
-        if (!message.state.playing) takeTimer = setTimeout(takeOver, AWAKE_MS);
-      }
+      clearTimeout(takeTimer);
       mirrorVolume(message.state);
       mirror();
       return;

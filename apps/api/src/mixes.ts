@@ -245,10 +245,14 @@ export function blend(
   const taken = artists.map(() => 0);
   const isKnown = (key: string) => l.playedKeys.has(key);
   const known = queues(isKnown);
-  const pushCapped = (into: Song[], from: Song[], count: number) => {
+  const artistOf = (song: Song) => normalize(song.artist ?? "");
+  const perArtist = (songs: Song[]) => {
     const by = new Map<string, number>();
-    const artistOf = (song: Song) => normalize(song.artist ?? "");
-    for (const song of into) by.set(artistOf(song), (by.get(artistOf(song)) ?? 0) + 1);
+    for (const song of songs) by.set(artistOf(song), (by.get(artistOf(song)) ?? 0) + 1);
+    return by;
+  };
+  const pushCapped = (into: Song[], from: Song[], count: number) => {
+    const by = perArtist(into);
     const until = into.length + count;
     for (const song of from) {
       if (into.length >= until) break;
@@ -266,6 +270,8 @@ export function blend(
     familiar.push(...roundRobin(relatives, Math.min(wants, resting.length), cap, []));
     const rested = resting.filter((song) => (avoid.get(keyOf(song)) ?? 0) <= lane.day - LEAST_REST_DAYS);
     pushCapped(familiar, rested, Math.round(size * LEAST_FAMILIAR) - familiar.length);
+    const by = perArtist(familiar);
+    for (const [index, artist] of artists.entries()) taken[index] = by.get(artist) ?? 0;
   }
   const found = lane ? discoveryLane(l, artists, size - familiar.length, cap, keyOf, { avoid, used, ...lane }, random) : [];
   const fresh = roundRobin(unknown, size - familiar.length - found.length, cap, taken);
