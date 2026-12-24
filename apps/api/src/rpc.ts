@@ -13,6 +13,7 @@ import { type Cache, memoryCache } from "./cache";
 import type { Upstream } from "./config";
 import { readCover } from "./folder-cover";
 import type { FollowSync } from "./follow-sync";
+import { markShown } from "./fresh-finds";
 import { type UpdateCheck, VERSION } from "./health";
 import { readPlays, recordPlay } from "./history";
 import { likesKey } from "./likes";
@@ -204,6 +205,14 @@ export function createRpc({
       // Empty means not ready yet (no plays, the index building): asked again, never kept.
       if (!cached && made.length) await cache.set(key, { day, mixes: made }, MIXES_TTL_MS);
       const ai = groq ? await aiMixes(`mixes-ai:${account}:${day}`, groq, account, day, session.server, liked) : [];
+      const finds = made.find((mix) => mix.id === "fresh-finds");
+      if (finds)
+        markShown(
+          library,
+          account,
+          finds.songs.map((song) => song.id),
+          Date.now(),
+        );
       return { day, mixes: [...made, ...ai] };
     }),
     follows: {

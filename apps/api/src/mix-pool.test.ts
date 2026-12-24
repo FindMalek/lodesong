@@ -12,6 +12,7 @@ const listeningOf = (rows: Record<string, [string, number][]>, library: string[]
   liked: new Set(),
   sounds: new Map(),
   genres: new Map(),
+  fresh: [],
   familiar: 0.6,
   now: 0,
 });

@@ -1,8 +1,10 @@
 import type { Database } from "bun:sqlite";
 import { normalize } from "@lodesong/shared/normalize";
 import { type Features, featuresFor } from "./audiomuse";
+import { createFindTables, findsVersion, markMixed, pausedReason, trials } from "./fresh-finds";
+import { FRESH_FINDS } from "./made-for-you";
 import { discoveryLane, FAMILIAR_WINDOW_DAYS, familiarShare, LEAST_FAMILIAR } from "./mix-discovery";
-import { ARTIST_CAP, artistFamilies, closest, roundRobin, sample, todaysArtists } from "./mix-pool";
+import { ARTIST_CAP, artistFamilies, closest, type Family, roundRobin, sample, todaysArtists } from "./mix-pool";
 import { rankByTaste, type Signal } from "./mix-scoring";
 import { readPrefs } from "./prefs";
 import { listFollows, syncAutoFollows } from "./releases";
@@ -18,6 +20,9 @@ const KEEP_DAYS = 14;
 const KNOWN_REST_DAYS = 7;
 const LEAST_REST_DAYS = 2;
 const UNHEARD_ARTISTS = 15;
+const FRESH_A_DAY = 2;
+/** Early enough to be heard: people rarely reach the end of a mix. */
+const FRESH_SPOT = 4;
 const DISCOVER_SIZE = 30;
 const DISCOVER_KNOWN = 0.6;
 const DAYLIST_SIZE = 40;
@@ -86,6 +91,8 @@ export interface Listening {
   sounds: Map<string, { song: Song; key: string; features: Features }[]>;
   genres: Map<string, Set<string>>;
   familiar: number;
+  /** Songs on trial fetched for this account. No other mix knows them. */
+  fresh: { song: Song; near: string; mixed: number | null }[];
   now: number;
 }
 
@@ -102,22 +109,20 @@ export function listening(db: Database, server: string, account: string, now: nu
     .map((row) => ({ song: JSON.parse(row.song) as Song, started: row.started, skipped: row.skipped === 1 }));
   const plays = rows.filter((row) => !row.skipped);
   if (!plays.length) return null;
-  const never = new Set(
-    readPrefs(db, account)
-      .songs.filter((pref) => pref.never)
-      .map((pref) => pref.id),
-  );
+  const never = neverIds(db, account);
   const library = db
     .query<{ data: string }, [string]>("select data from idx_items where server = ? and kind = 'song'")
     .all(server)
     .map((row) => JSON.parse(row.data) as Song);
+  const onTrial = new Set(trials(db, server, now).map((find) => find.song_id as string));
+  const landing = landingKeys(db);
   const neverKeys = new Set(library.filter((song) => never.has(song.id)).map(keyOf));
   const liked = new Set(library.filter((song) => likedIds.has(song.id)).map(keyOf));
   const added = (song: Song) => Date.parse(typeof song.created === "string" ? song.created : "") || 0;
   const newest = new Map<string, Song>();
   for (const song of library) {
     const key = keyOf(song);
-    if (!song.artist || neverKeys.has(key)) continue;
+    if (!song.artist || neverKeys.has(key) || onTrial.has(song.id) || landing.has(key)) continue;
     const kept = newest.get(key);
     if (!kept || added(song) > added(kept)) newest.set(key, song);
   }
@@ -185,9 +190,36 @@ export function listening(db: Database, server: string, account: string, now: nu
     sounds,
     genres: genresByArtist(db, byArtist),
     familiar: familiarShare(recent),
+    fresh: freshSongs(db, server, account, now, neverKeys),
     now,
   };
 }
+
+const neverIds = (db: Database, account: string): Set<string> =>
+  new Set(
+    readPrefs(db, account)
+      .songs.filter((pref) => pref.never)
+      .map((pref) => pref.id),
+  );
+
+function freshSongs(db: Database, server: string, account: string, now: number, never = new Set<string>()): Listening["fresh"] {
+  const theirs = trials(db, server, now).filter((find) => find.state === "trial" && find.account === account);
+  // The index tables exist only once the index has run.
+  if (!theirs.length) return [];
+  const ids = neverIds(db, account);
+  const read = db.query<{ data: string }, [string, string]>("select data from idx_items where server = ? and kind = 'song' and id = ?");
+  return theirs.flatMap((find) => {
+    const row = read.get(server, find.song_id as string);
+    const song = row && (JSON.parse(row.data) as Song);
+    return song && !ids.has(song.id) && !never.has(keyOf(song)) ? [{ song, near: find.near, mixed: find.mixed }] : [];
+  });
+}
+
+/** Songs asked for whose id isn't known yet: in the index minutes before they are on trial, and a mix saved then would keep them. */
+const landingKeys = (db: Database): Set<string> =>
+  new Set(
+    db.query<{ artist: string; title: string }, []>("select artist, title from fetched_songs where state = 'asked'").all().map(keyOf),
+  );
 
 function genresByArtist(db: Database, byArtist: Map<string, Song[]>): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
@@ -322,6 +354,7 @@ const artistNames = (l: Listening, artists: string[]) =>
     .join(", ");
 
 export function createMixTables(db: Database): void {
+  createFindTables(db);
   db.run(`create table if not exists mix_days (
     account text not null,
     day integer not null,
@@ -397,6 +430,7 @@ type Stored = { id: string; description: string; keys: string[] };
 function fromStored(l: Listening, rows: Stored[]): Mix[] {
   const library = new Map<string, Song>();
   for (const songs of l.byArtist.values()) for (const song of songs) if (!library.has(keyOf(song))) library.set(keyOf(song), song);
+  for (const { song } of l.fresh) library.set(keyOf(song), song);
   return rows
     .map((row) => ({
       id: row.id,
@@ -405,6 +439,37 @@ function fromStored(l: Listening, rows: Stored[]): Mix[] {
       songs: row.keys.map((key) => library.get(key)).filter((song): song is Song => Boolean(song)),
     }))
     .filter((mix) => mix.songs.length > 0);
+}
+
+/** Swaps a new song into up to two of the day's mixes, each next to the artist that led to it. A song gets one day only. */
+function slipIn(l: Listening, families: Family[], mixes: Mix[], day: number): string[] {
+  const waiting = l.fresh.filter((find) => find.mixed === null || find.mixed === day);
+  const taken = new Set<number>();
+  const ids: string[] = [];
+  for (const { song, near } of waiting) {
+    if (ids.length === FRESH_A_DAY || taken.size === mixes.length) break;
+    const free = mixes.map((_, index) => index).filter((index) => !taken.has(index));
+    const home = free.find((index) => families[index]?.seed === near || families[index]?.played.includes(near)) ?? (free[0] as number);
+    const songs = mixes[home]?.songs;
+    if (!songs?.length) continue;
+    songs[Math.min(FRESH_SPOT, songs.length - 1)] = song;
+    taken.add(home);
+    ids.push(song.id);
+  }
+  return ids;
+}
+
+function freshFinds(db: Database, fresh: Listening["fresh"]): Mix | null {
+  if (!fresh.length) return null;
+  const paused = pausedReason(db);
+  return {
+    id: "fresh-finds",
+    name: FRESH_FINDS,
+    description: paused
+      ? `new to your library. nothing leaves for now: ${paused}`
+      : "new to your library for a week. like a song or add it to a playlist to keep it",
+    songs: fresh.map((find) => find.song),
+  };
 }
 
 function daily(db: Database, l: Listening, account: string, day: number, keep = true): Mix[] {
@@ -444,6 +509,7 @@ function daily(db: Database, l: Listening, account: string, day: number, keep = 
     return { id: `daily-${index + 1}`, name: `daily mix ${index + 1}`, description: artistNames(l, artists), songs };
   });
   if (stored.length >= mixes.length) return stored;
+  markMixed(db, account, slipIn(l, families, mixes, day), day);
   if (keep) remember(db, account, day, mixes);
   return fromStored(
     l,
@@ -559,12 +625,16 @@ export function madeForYou(
   liked: Set<string> | null = new Set(),
 ): Mix[] {
   const l = listening(db, server, account, now, liked ?? new Set());
-  if (!l) return [];
+  if (!l) {
+    const finds = freshFinds(db, freshSongs(db, server, account, now));
+    return finds ? [finds] : [];
+  }
   // The radar follows who you follow, auto-follows included, so they must be current before it is built.
   syncAutoFollows(db, account, now);
   const today = daily(db, l, account, day, liked !== null);
   return [
     ...today,
+    freshFinds(db, l.fresh),
     discover(l, account, lastFriday(day), boosted),
     releaseRadar(db, l, account, now),
     onThisDay(db, l, account, now),
@@ -590,7 +660,9 @@ export function mixesVersion(db: Database, server: string, account: string): str
   const follows = listFollows(db, account)
     .map((follow) => follow.name)
     .join(",");
-  return Bun.hash(`${plays?.count}:${plays?.last}:${synced}:${never ?? ""}:${follows}`).toString(36);
+  return Bun.hash(
+    `${plays?.count}:${plays?.last}:${synced}:${never ?? ""}:${follows}:${findsVersion(db, account)}:${pausedReason(db) ?? ""}`,
+  ).toString(36);
 }
 
 export function dailyMixes(

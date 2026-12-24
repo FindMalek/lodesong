@@ -53,7 +53,9 @@ async function saveAsPlaylists(stamp: string, mixes: Mix[]): Promise<Playlist[]>
   const mine = (playlists?.playlists?.playlist ?? []).filter((playlist) => playlist.owner === getUser());
   const made = await Promise.all(
     mixes.map(async (mix) => {
-      const existing = mine.find((playlist) => playlist.name === mix.name);
+      // Its name is one people use too, so theirs isn't written over.
+      const ours = (playlist: Playlist) => mix.id !== "fresh-finds" || playlist.comment?.startsWith("new to your library");
+      const existing = mine.find((playlist) => playlist.name === mix.name && ours(playlist));
       const songId = mix.songs.map((song) => song.id);
       const reply = await api<{ playlist?: { id: string } }>(
         "createPlaylist",
@@ -93,7 +95,8 @@ export function MixRow() {
   useEffect(() => {
     // New playlists go straight into the cached list: a refetch could undo a delete still waiting out its undo.
     if (!data?.length || mixes.isPlaceholderData) return;
-    void saveAsPlaylists(`${day}:${slot}`, data).then((created) => {
+    const finds = data.find((mix) => mix.id === "fresh-finds")?.songs.map((song) => song.id) ?? [];
+    void saveAsPlaylists([day, slot, ...finds].join(":"), data).then((created) => {
       if (created.length)
         queryClient.setQueryData(queries.playlists().queryKey, (current?: Playlist[]) => (current ? [...current, ...created] : current));
     });

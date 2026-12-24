@@ -1,22 +1,27 @@
 import { join } from "node:path";
 import { MAX_DEVICE_MESSAGE_BYTES } from "@lodesong/shared/devices";
 import { LEVELS_WORKLET_SOURCE } from "@lodesong/shared/levels-worklet";
+import { accountName } from "./account-name";
 import { createApi } from "./api";
 import { ArtistGenres } from "./artist-genres";
 import { syncFeatures } from "./audiomuse";
 import { LyricsBackfill, serviceAccount } from "./backfill";
 import { createCache } from "./cache";
 import { compressed } from "./compress";
-import { config } from "./config";
+import { config, type Upstream } from "./config";
 import { CoverCache } from "./covers";
 import { createCspReporter } from "./csp-report";
 import { openLibraryDb } from "./db";
+import { Deezer } from "./deezer";
 import { DeviceHub } from "./devices";
 import { FollowSync } from "./follow-sync";
 import { font } from "./fonts";
+import { freeze } from "./fresh-finds";
+import { FreshMusic } from "./fresh-music";
 import { HealthCheck, UpdateCheck, VERSION } from "./health";
 import { LrcWriter } from "./lrc-writer";
 import { LyricsService } from "./lyrics";
+import { LyterionTrials } from "./lyterion-trials";
 import { Metrics, queueDepth } from "./metrics";
 import type { ShareKind } from "./og";
 import { pwaRoutes } from "./pwa";
@@ -56,12 +61,9 @@ setInterval(() => sessions.purgeIdle(), 3_600_000).unref();
 
 const library = openLibraryDb(join(config.dataDir, "library.db"));
 const lyrics = new LyricsService(library, config.lrclibUrl);
-const indexes = new Map(
-  config.upstreams.map((upstream) => [
-    upstream.id,
-    new IndexSync(library, upstream, serviceAccount(sessions, upstream, { user: config.indexUser, password: config.indexPassword })),
-  ]),
-);
+const indexCredentials = (upstream: Upstream) =>
+  serviceAccount(sessions, upstream, { user: config.indexUser, password: config.indexPassword });
+const indexes = new Map(config.upstreams.map((upstream) => [upstream.id, new IndexSync(library, upstream, indexCredentials(upstream))]));
 for (const index of indexes.values()) index.start();
 if (config.demoSeed && config.indexUser && config.indexPassword) {
   const [first] = config.upstreams;
@@ -81,15 +83,7 @@ const lrc = config.lrcDir ? new LrcWriter(library, config.lrcDir) : null;
 if (lrc) lyrics.onLrclib = (server, song, text) => lrc.write(server, song, text);
 const backfills = new Map(
   config.lyricsBackfill && config.lrclibUrl
-    ? config.upstreams.map((upstream) => [
-        upstream.id,
-        new LyricsBackfill(
-          library,
-          lyrics,
-          upstream,
-          serviceAccount(sessions, upstream, { user: config.indexUser, password: config.indexPassword }),
-        ),
-      ])
+    ? config.upstreams.map((upstream) => [upstream.id, new LyricsBackfill(library, lyrics, upstream, indexCredentials(upstream))])
     : [],
 );
 for (const backfill of backfills.values()) backfill.start();
@@ -97,11 +91,29 @@ const musicbrainz = config.musicbrainzUrl ? new MusicBrainz(config.musicbrainzUr
 const artistGenres = musicbrainz ? new ArtistGenres(library, musicbrainz) : null;
 const releases = musicbrainz
   ? new ReleaseWatch(library, musicbrainz, {
-      autoGet: config.releasesAutoGet,
+      autoGet: config.releasesAutoGet && !config.freshMusic,
       handOff: config.lyterion ? lyterionHandOff(config.lyterion) : null,
     })
   : null;
 releases?.start();
+const indexAccount = (server: string) =>
+  config.indexUser && config.upstreams[0]?.id === server ? indexCredentials(config.upstreams[0])() : null;
+if (config.freshMusic && config.lyterion && !config.publicDemo)
+  new FreshMusic({
+    db: library,
+    upstreams: config.upstreams,
+    deezer: new Deezer(),
+    trials: new LyterionTrials(config.lyterion),
+    admins: () => sessions.adminAccounts(),
+    accounts: () => [
+      ...sessions.accounts(),
+      ...config.upstreams.flatMap(({ id }) => (indexAccount(id) ? [`${id}:${config.indexUser}`] : [])),
+    ],
+    credentials: (server, user) =>
+      sessions.credentials(server, user) ?? (accountName(user) === accountName(config.indexUser ?? "") ? indexAccount(server) : null),
+    ignored: config.freshMusicIgnore,
+  }).start();
+else freeze(library);
 const followSync = config.lyterion ? new FollowSync(library, config.lyterion, () => sessions.adminAccounts()) : null;
 followSync?.start();
 const covers = new CoverCache(join(config.dataDir, "covers"), config.coverCacheMb * 1024 * 1024);

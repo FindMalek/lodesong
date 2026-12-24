@@ -31,6 +31,8 @@ boot with a message naming the variable.
 | `UMAMI_WEBSITE_ID` | — | The Umami website id. Needed with `UMAMI_URL`. |
 | `MUSICBRAINZ_URL` | `https://musicbrainz.org` | Where new releases by the artists you follow are looked up, once a week (artist names only, one request a second). Empty turns the new releases row off. |
 | `RELEASES_AUTO_GET` | `off` | `on`: with Lyterion set up, new releases by followed artists are handed to it on their own (at most ten a week). `off`: they are only listed, and **get it** on a release hands that one over. |
+| `FRESH_MUSIC` | `off` | `on`: with Lyterion set up, about twelve new songs a week are fetched for each admin (new releases by followed artists, and artists like the ones they play, looked up on Deezer by artist name). They show in **fresh finds** and once in a daily mix, and a week later the ones nobody liked, rated or put in a playlist are removed again. Replaces `RELEASES_AUTO_GET`, and needs a single Navidrome. See [mixes](mixes.md#fresh-finds). |
+| `FRESH_MUSIC_IGNORE` | — | Navidrome accounts nobody listens with (a dashboard, a scrobbler), comma separated. Their likes don't count for `FRESH_MUSIC`; without this, one that never signs in here holds back every removal. |
 | `GROQ_API_KEY` | — | Turns on playlists from a prompt ("rainy sunday, slow, warm"): Groq picks artists from your library and the player builds the list from songs you own. Also fills missing or garbled tags of uploads for review (needs `UPLOAD_DIR`). Kept server-side. Empty: off. |
 | `GROQ_MODEL` | `openai/gpt-oss-120b` | The Groq model for playlists from a prompt and for upload tags. |
 | `GROQ_URL` | `https://api.groq.com/openai/v1` | Groq's API, or any OpenAI-compatible one. |

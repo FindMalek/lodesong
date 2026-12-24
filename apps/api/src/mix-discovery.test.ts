@@ -18,6 +18,7 @@ function world(count: Record<string, number>, level: Record<string, number> = {}
     liked: new Set(),
     sounds: new Map(),
     genres: new Map(),
+    fresh: [],
     familiar: 0.6,
     now: NOW,
   };

@@ -4,6 +4,7 @@ import { createApi } from "./api";
 import { type Cache, memoryCache } from "./cache";
 import { CoverCache } from "./covers";
 import { openLibraryDb } from "./db";
+import { createFindTables, setPaused } from "./fresh-finds";
 import { recordPlay } from "./history";
 import { LyricsService } from "./lyrics";
 import { LoginLimiter } from "./rate-limit";
@@ -138,7 +139,7 @@ function withNavidrome(answer: (user: string, calls: number) => Response | Promi
     return () => rpc.mixes({ day: Math.floor(Date.now() / DAY_MS), hour: 9, tz: 0 });
   };
   const stored = () => library.query<{ n: number }, []>("select count(*) as n from mix_days").get()?.n;
-  return { client, stored, calls: () => calls, stop: () => navidrome.stop(true) };
+  return { client, library, stored, calls: () => calls, stop: () => navidrome.stop(true) };
 }
 
 const starred = (...ids: unknown[]) => Response.json({ "subsonic-response": { status: "ok", starred2: { song: ids } } });
@@ -304,4 +305,25 @@ test("a groq run that fails still returns the daily mixes", async () => {
   });
   expect((await broken.ask()).mixes.some((mix) => mix.id === "daily-1")).toBe(true);
   broken.stop();
+});
+
+test("asking for the mixes starts the week of a song on trial, unless removals are held back", async () => {
+  const navidrome = withNavidrome(() => starred());
+  const { library } = navidrome;
+  createFindTables(library);
+  library
+    .query(
+      "insert into idx_items (server, kind, id, folder, name, norm, plays, data, generation) values ('default', 'song', 'new', '1', 'n', 'n', 0, ?, 1)",
+    )
+    .run(JSON.stringify({ id: "new", artist: "X", title: "Hit" }));
+  library.run(`insert into fetched_songs (key, account, artist, title, near, input, recording_id, song_id, state)
+    values ('x|hit', 'default:demo', 'X', 'Hit', 'hurt', '', 'wish-trial-1', 'new', 'trial')`);
+  const shown = () => library.query<{ shown: number | null }, []>("select shown from fetched_songs").get()?.shown;
+  setPaused(library, "somebody is signed out");
+  expect(idsOf(await navidrome.client("demo")(), "fresh-finds")).toEqual(["new"]);
+  expect(shown()).toBeNull();
+  setPaused(library, "");
+  await navidrome.client("demo")();
+  expect(shown()).toBeGreaterThan(0);
+  navidrome.stop();
 });

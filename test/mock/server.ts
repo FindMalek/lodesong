@@ -662,6 +662,13 @@ const server = Bun.serve({
             syncedAt: "2026-11-01T04:00:00.000Z",
           })
         : new Response("unauthorized", { status: 401 });
+    // Lyterion's songs on trial (FRESH_MUSIC): their status comes from the wishlist's.
+    if (url.pathname.startsWith("/lyterion/api/rpc/api-reference/player/trial")) {
+      if (request.headers.get("x-lyterion-token") !== "e2e-lyterion-token-0123456789") return new Response("unauthorized", { status: 401 });
+      if (url.pathname.endsWith("/keep")) return Response.json({ kept: true });
+      if (url.pathname.endsWith("/remove")) return Response.json({ asked: true });
+      return Response.json({ recordingId: "wish-trial-e2e" });
+    }
     // Lyterion's wishlist (add a song from a link or a name): preview, add, then a status that moves along per call.
     if (url.pathname.startsWith("/lyterion/api/rpc/api-reference/player/wishlist")) {
       if (request.headers.get("x-lyterion-token") !== "e2e-lyterion-token-0123456789") return new Response("unauthorized", { status: 401 });
