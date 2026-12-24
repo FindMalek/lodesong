@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
-import { accountName } from "./account-name";
+import { accountName, splitAccount } from "./account-name";
 import type { ArtistGenres } from "./artist-genres";
 import type { Upstream } from "./config";
+import { findsVersion } from "./fresh-finds";
 import { likedIds } from "./likes";
 import { localTime, serverZone, zoneNamed } from "./local-time";
 import { createMadeTables, type SavedMix, savedMixes, savePlaylists } from "./mix-playlists";
@@ -22,13 +23,8 @@ interface MixRefreshDeps {
   genres?: ArtistGenres | null;
 }
 
-const split = (account: string): [string, string] => {
-  const at = account.indexOf(":");
-  return [account.slice(0, at), account.slice(at + 1)];
-};
-
 const keyFor = (account: string): string => {
-  const [server, user] = split(account);
+  const [server, user] = splitAccount(account);
   return `${server}:${accountName(user)}`;
 };
 
@@ -57,7 +53,6 @@ export class MixRefresh {
     for (const account of new Set(this.deps.accounts().map((name) => this.listener(name)))) await this.refresh(account, now);
   }
 
-  /** The row for home, exactly as saved to Navidrome. Empty when nothing could be saved yet. */
   async row(account: string, zone: string | undefined, now = Date.now()): Promise<SavedMix[]> {
     const key = keyFor(account);
     const known = zoneNamed(zone ?? "");
@@ -67,7 +62,7 @@ export class MixRefresh {
       timer = setTimeout(resolve, ROW_WAIT_MS);
     });
     await Promise.race([this.refresh(this.listener(account), now), late]).finally(() => clearTimeout(timer));
-    return savedMixes(this.deps.db, split(account)[0], key);
+    return savedMixes(this.deps.db, splitAccount(account)[0], key);
   }
 
   /** `Alice` and `alice` are one Navidrome login: the spelling that played last is the one with the history. */
@@ -96,10 +91,10 @@ export class MixRefresh {
 
   private async make(account: string, key: string, now: number): Promise<boolean> {
     const { db, upstreams, credentials, genres } = this.deps;
-    const [server, user] = split(account);
+    const [server, user] = splitAccount(account);
     const upstream = upstreams.find((item) => item.id === server);
     const played = db.query<{ one: number }, [string]>("select 1 as one from plays where account = ? limit 1").get(account);
-    if (!upstream || !played) return false;
+    if (!upstream || (!played && !findsVersion(db, account))) return false;
     const zone = this.read(`mixes-zone:${key}`) ?? serverZone();
     const { day, hour } = localTime(zone, now);
     const stamp = () =>

@@ -60,6 +60,9 @@ test("songs you play become daily mixes on home, saved as navidrome playlists to
     })
     .toBe(true);
 
+  await page.getByRole("button", { name: /^show all \d+$/ }).click();
+  await expect(mixes.getByRole("button", { name: "play daily mix 1" })).toBeInViewport();
+
   // The card opens the mix as a playlist; the play button on it plays.
   await page.reload();
   await mixes.getByRole("link", { name: "daily mix 1" }).click();

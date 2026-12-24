@@ -246,3 +246,25 @@ test("an index that is empty for a moment removes nothing", async () => {
   await refresh.tick(NOW + DAY_MS);
   expect(lists).toHaveLength(count);
 });
+
+test("new songs are saved for someone who never played anything here", async () => {
+  const { db, refresh, lists } = setup();
+  db.run("delete from plays");
+  db.run(
+    `insert into fetched_songs (key, account, artist, title, near, input, song_id, state, landed, checked)
+     values ('x', 's:demo', '', '', '', '', '0-0', 'trial', 1, ${NOW})`,
+  );
+  await refresh.tick(NOW);
+  expect(lists.map(({ name, songs }) => ({ name, songs }))).toEqual([{ name: "fresh finds", songs: ["0-0"] }]);
+  expect(lists.every(isOurs)).toBe(true);
+});
+
+test("a person's own playlist without a description stays theirs when an answer is lost", async () => {
+  const { refresh, lists, failing } = setup(12, [{ id: "own", name: "daily mix 1" }]);
+  failing.add("answer");
+  await refresh.tick(NOW);
+  failing.clear();
+  await refresh.tick(NOW);
+  expect(lists.find((item) => item.id === "own")).toMatchObject({ comment: "", songs: ["mine"] });
+  expect(lists.filter((item) => item.name === "daily mix 1")).toHaveLength(2);
+});

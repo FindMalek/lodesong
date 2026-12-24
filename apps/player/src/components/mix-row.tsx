@@ -1,10 +1,10 @@
 import type { Mix as SavedMix } from "@lodesong/shared/library";
-import { signed } from "@lodesong/shared/made-mixes";
+import { isOurs, signed } from "@lodesong/shared/made-mixes";
 import { Alert, AlertAction, AlertTitle } from "@lodesong/ui/components/alert";
 import { Button } from "@lodesong/ui/components/button";
 import { useQuery } from "@tanstack/react-query";
 import { PlayIcon } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Aura } from "@/components/aura";
 import { Dither } from "@/components/dither";
 import { Section } from "@/components/library";
@@ -15,6 +15,7 @@ import { queries, queryClient } from "@/lib/queries";
 import { rpc } from "@/lib/rpc";
 import { getUser } from "@/lib/subsonic";
 import type { Playlist, Song } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 type Mix = SavedMix & { songs: Song[] };
 
@@ -41,9 +42,12 @@ function listNew(mixes: Mix[]): void {
     const byId = new Map(current.map((playlist) => [playlist.id, playlist]));
     for (const mix of fresh) {
       const id = mix.playlist as string;
+      const known = byId.get(id);
       listed.add(`${id}:${mix.name}`);
+      const renamed = known?.comment?.endsWith(" by lodesong") && !isOurs(known);
+      if (renamed) continue;
       byId.set(id, {
-        ...(byId.get(id) ?? { id, owner: getUser() ?? undefined }),
+        ...(known ?? { id, owner: getUser() ?? undefined }),
         name: mix.name,
         comment: signed(mix.description, mix.name),
         songCount: mix.songs.length,
@@ -55,6 +59,7 @@ function listNew(mixes: Mix[]): void {
 }
 
 export function MixRow() {
+  const [all, setAll] = useState(false);
   const mixes = useQuery(
     rpc.mixes.queryOptions({
       input: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
@@ -95,8 +100,24 @@ export function MixRow() {
     );
   if (!data?.length) return null;
   return (
-    <Section title="made for you">
-      <ul aria-label="made for you" className="flex gap-3 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+    <Section
+      title="made for you"
+      action={
+        <Button
+          variant="link"
+          size="xs"
+          aria-expanded={all}
+          className="h-4 p-0 font-mono text-muted-foreground"
+          onClick={() => setAll(!all)}
+        >
+          {all ? "show less" : `show all ${data.length}`}
+        </Button>
+      }
+    >
+      <ul
+        aria-label="made for you"
+        className={cn("flex gap-3", all ? "flex-wrap" : "overflow-x-auto overflow-y-hidden [scrollbar-width:none]")}
+      >
         {data.map((mix) => {
           const deleted = playlists && !playlists.some((item) => item.id === mix.playlist);
           const href = mix.playlist && !deleted ? `/playlist/${mix.playlist}` : undefined;

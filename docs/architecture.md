@@ -45,8 +45,9 @@ the server (`scripts/build.ts`). The image is that executable on Alpine, multi-a
 - **Devices** (`devices.ts`): one in-memory hub per account over WebSockets (`/api/devices`): which device plays,
   its last state, commands from remotes routed to it, transfers. The remote API (`remote.ts`, `/api/remote/*`) reads
   it with a Bearer session for the terminal mods.
-- **Mixes** (`mixes.ts`): daily mixes, discover weekly and the daylist from your plays (matched to the library by
-  artist and title) and the index, seeded per day so every device gets the same picks.
+- **Mixes** (`mixes.ts`, `theme-mixes.ts`): daily mixes, mixes by genre, mood and decade, discover weekly and the daylist
+  from your plays (matched to the library by artist and title) and the index. `mix-refresh.ts` makes them when a
+  listener's day or part of the day turns, and `mix-playlists.ts` saves them to Navidrome.
 - **Prompt playlists** (`ai-playlist.ts`): a catalog of your artists to Groq, artists back, the list built from songs
   you own.
 

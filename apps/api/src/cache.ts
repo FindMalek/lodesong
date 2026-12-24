@@ -52,7 +52,7 @@ const counted = ({ get, set }: Cache): Cache => ({
   set,
   async get<T>(key: string) {
     const value = await get<T>(key);
-    const cache = /^(mixes-ai|mixes|mood):/.exec(key)?.[1] ?? "other";
+    const cache = /^(mixes|mood):/.exec(key)?.[1] ?? "other";
     count("lodesong_cache_lookups_total", { cache, result: value === undefined ? "miss" : "hit" });
     return value;
   },
