@@ -1,5 +1,5 @@
 import type { Mix as SavedMix } from "@lodesong/shared/library";
-import { isOurs, signed } from "@lodesong/shared/made-mixes";
+import { isOurs, isPending, signed } from "@lodesong/shared/made-mixes";
 import { Alert, AlertAction, AlertTitle } from "@lodesong/ui/components/alert";
 import { Button } from "@lodesong/ui/components/button";
 import { useQuery } from "@tanstack/react-query";
@@ -44,8 +44,7 @@ function listNew(mixes: Mix[]): void {
       const id = mix.playlist as string;
       const known = byId.get(id);
       listed.add(`${id}:${mix.name}`);
-      const renamed = known?.comment?.endsWith(" by lodesong") && !isOurs(known);
-      if (renamed) continue;
+      if (known && !isOurs(known) && !isPending(known.name)) continue;
       byId.set(id, {
         ...(known ?? { id, owner: getUser() ?? undefined }),
         name: mix.name,
@@ -119,8 +118,8 @@ export function MixRow() {
         className={cn("flex gap-3", all ? "flex-wrap" : "overflow-x-auto overflow-y-hidden [scrollbar-width:none]")}
       >
         {data.map((mix) => {
-          const deleted = playlists && !playlists.some((item) => item.id === mix.playlist);
-          const href = mix.playlist && !deleted ? `/playlist/${mix.playlist}` : undefined;
+          const linked = !playlists || playlists.some((item) => item.id === mix.playlist && isOurs(item));
+          const href = mix.playlist && linked ? `/playlist/${mix.playlist}` : undefined;
           const cover = (
             <span className="relative block aspect-square w-full overflow-hidden border">
               <Aura id={`${mix.id}-${day}`} songs={mix.songs} className="size-full" />

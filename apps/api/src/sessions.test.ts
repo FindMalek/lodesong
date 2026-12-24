@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { SessionStore } from "./sessions";
+import { REMOTE_AGENT, SessionStore } from "./sessions";
 
 test("sessions decrypt for their cookie only and expire after idling", () => {
   let now = 0;
@@ -32,4 +32,11 @@ test("an account's login is found whatever case the name was typed in", () => {
   expect(sessions.credentials("home", " ALICE")?.user).toBe("Alice");
   expect(sessions.credentials("away", "alice")).toBeNull();
   expect(sessions.credentials("home", "bob")).toBeNull();
+});
+
+test("a login can be asked for without the ones that only control playback", () => {
+  const sessions = new SessionStore(":memory:", "secret", 60_000);
+  sessions.create({ server: "home", user: "alice", token: "t", salt: "s", agent: REMOTE_AGENT });
+  expect(sessions.credentials("home", "alice")).not.toBeNull();
+  expect(sessions.credentials("home", "alice", REMOTE_AGENT)).toBeNull();
 });

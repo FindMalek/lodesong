@@ -65,13 +65,14 @@ export class MixRefresh {
     return savedMixes(this.deps.db, splitAccount(account)[0], key);
   }
 
-  /** `Alice` and `alice` are one Navidrome login: the spelling that played last is the one with the history. */
+  /** `Alice` and `alice` are one Navidrome login: the spelling that played last has the history, signed in or not. */
   private listener(account: string): string {
     const key = keyFor(account);
-    const last = this.deps.db.query<{ last: number | null }, [string]>("select max(started) as last from plays where account = ?");
-    const played = (name: string) => last.get(name)?.last ?? 0;
-    return [account, ...this.deps.accounts().filter((name) => keyFor(name) === key)].reduce((best, name) =>
-      played(name) > played(best) ? name : best,
+    return (
+      this.deps.db
+        .query<{ account: string }, []>("select account from plays group by account order by max(started) desc")
+        .all()
+        .find((row) => keyFor(row.account) === key)?.account ?? account
     );
   }
 
@@ -122,9 +123,9 @@ export class MixRefresh {
     );
     // Taken before the slow part: a change while the playlists are written must not count as in them.
     const made = stamp();
-    if (!mixes.length) return false;
-    if (!(await savePlaylists(db, upstream, login, key, mixes, artistsOf(db, server), now)))
-      return this.trouble(key, "navidrome didn't save every mix");
+    const artists = artistsOf(db, server);
+    if (!artists.length) return false;
+    if (!(await savePlaylists(db, upstream, login, key, mixes, artists))) return this.trouble(key, "navidrome didn't save every mix");
     this.troubled.delete(key);
     this.write(`mixes-made:${key}`, made);
     genres?.report(server, null);

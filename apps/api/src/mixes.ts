@@ -112,10 +112,10 @@ export interface Listening {
  */
 export function listening(db: Database, server: string, account: string, now: number, likedIds: Set<string> = new Set()): Listening | null {
   const rows = db
-    .query<{ song: string; started: number; skipped: number }, [string, number]>(
-      "select song, started, skipped from plays where account = ? and started >= ? order by started",
+    .query<{ song: string; started: number; skipped: number }, [string, number, number]>(
+      "select song, started, skipped from plays where account = ? and started >= ? and started < ? order by started",
     )
-    .all(account, now - WINDOW_DAYS * DAY)
+    .all(account, now - WINDOW_DAYS * DAY, now + DAY)
     .map((row) => ({ song: JSON.parse(row.song) as Song, started: row.started, skipped: row.skipped === 1 }));
   const plays = rows.filter((row) => !row.skipped);
   if (!plays.length) return null;

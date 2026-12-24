@@ -16,7 +16,6 @@ const REST_COUNTS_TO = 14;
 const PLAYED_ARTISTS = 12;
 const UNHEARD_ARTISTS = 6;
 const HEAD = 15;
-const HEAD_SHARED = 7;
 const DECADES = [1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020];
 const NOT_GENRES = new Set(["other", "unknown", "misc", "music", "various", "genre"]);
 const MORE_GENRES: Record<string, string[]> = {
@@ -114,7 +113,10 @@ function choose(themes: Theme[], account: string, day: number, shown: Map<string
     const next = ranked.find((item) => {
       if (item.kind !== kind || chosen.some((other) => other.name === item.name)) return false;
       const head = new Set(item.played.slice(0, HEAD));
-      return chosen.every((other) => other.played.slice(0, HEAD).filter((artist) => head.has(artist)).length <= HEAD_SHARED);
+      return chosen.every((other) => {
+        const theirs = other.played.slice(0, HEAD);
+        return theirs.filter((artist) => head.has(artist)).length <= Math.max(head.size, theirs.length) / 2;
+      });
     });
     if (next) chosen.push(next);
   }

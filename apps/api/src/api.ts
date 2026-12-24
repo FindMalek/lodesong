@@ -41,7 +41,7 @@ import { latestFor, lineAt, NOTHING, type NowPlayingEntry, type RemoteNow, remot
 import { createRpc, accountOf as dataAccount } from "./rpc";
 import { search } from "./search";
 import type { IndexSync } from "./search-index";
-import type { Session, SessionStore } from "./sessions";
+import { REMOTE_AGENT, type Session, type SessionStore } from "./sessions";
 import { RateLimit } from "./share-limit";
 import { SharedCards } from "./share-store";
 import { SHARE_KINDS, SHARE_LIFE_MS, ShareTokens } from "./share-token";
@@ -55,7 +55,6 @@ const COOKIE = "kp_session";
 const FOLDERS_TTL_MS = 10 * 60_000;
 const LIKES_TIMEOUT_MS = 2_000;
 const LIKES_RETRY_MS = 60_000;
-const REMOTE_AGENT = "terminal · now playing";
 const API_AGENT = "api token";
 /** Requests that change or read data must carry this header. Cross-site pages can't set it without a CORS preflight. */
 const CSRF_HEADER = "x-lodesong";

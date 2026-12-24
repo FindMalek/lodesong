@@ -52,7 +52,7 @@ function setup(artists = 12, playlists: Partial<FakePlaylist>[] = []) {
   }));
   const writes: string[] = [];
   const failing = new Set<string>();
-  const during: { write?: () => void } = {};
+  const during: { write?: () => void; list?: () => void } = {};
   let made = 0;
   const navidrome = Bun.serve({
     port: 0,
@@ -63,7 +63,12 @@ function setup(artists = 12, playlists: Partial<FakePlaylist>[] = []) {
       const ok = (body: object = {}) => Response.json({ "subsonic-response": { status: "ok", ...body } });
       if (failing.has("all") || failing.has(call)) return new Response("down", { status: 500 });
       if (call === "getStarred2") return ok({ starred2: {} });
-      if (call === "getPlaylists") return ok({ playlists: { playlist: lists.map(({ songs: _, ...rest }) => rest) } });
+      if (call === "getPlaylists") {
+        const listed = lists.map(({ songs: _, ...rest }) => rest);
+        during.list?.();
+        return ok({ playlists: { playlist: listed } });
+      }
+      if (call === "getPlaylist") return ok({ playlist: lists.find((item) => item.id === get("id")) });
       during.write?.();
       writes.push(`${call} ${get("playlistId") ?? get("id") ?? get("name")}`);
       const existing = lists.find((item) => item.id === (get("playlistId") ?? get("id")));
@@ -267,4 +272,70 @@ test("a person's own playlist without a description stays theirs when an answer 
   await refresh.tick(NOW);
   expect(lists.find((item) => item.id === "own")).toMatchObject({ comment: "", songs: ["mine"] });
   expect(lists.filter((item) => item.name === "daily mix 1")).toHaveLength(2);
+});
+
+test("a playlist someone makes under a mix's name while navidrome fails stays theirs", async () => {
+  const { refresh, lists, failing, named } = setup();
+  failing.add("createPlaylist");
+  await refresh.tick(NOW);
+  failing.clear();
+  const time = new Date(NOW + HOUR).toISOString();
+  lists.push({ id: "own", name: "daily mix 1", owner: "demo", comment: "", created: time, changed: time, songs: ["mine"] });
+  await refresh.tick(NOW);
+  expect(lists.find((item) => item.id === "own")).toMatchObject({ comment: "", songs: ["mine"] });
+  expect(named("daily mix 1")).toHaveLength(2);
+});
+
+test("a playlist renamed while the mixes are being saved is neither written over nor removed", async () => {
+  const { refresh, lists, during } = setup();
+  await refresh.tick(NOW);
+  const mine = lists.find((item) => item.name === "daily mix 1") as FakePlaylist;
+  const dropped = { ...mine, id: "dropped", name: "old mix", comment: signed("x", "old mix"), songs: ["mine"] };
+  lists.push(dropped);
+  const songs = mine.songs;
+  during.list = () => {
+    mine.name = "road trip";
+    dropped.name = "keep me";
+  };
+  await refresh.tick(NOW + DAY_MS);
+  await refresh.tick(NOW + DAY_MS);
+  expect(lists.find((item) => item.id === mine.id)).toMatchObject({ name: "road trip", songs });
+  expect(lists.find((item) => item.id === "dropped")).toMatchObject({ name: "keep me", songs: ["mine"] });
+});
+
+test("home plays the songs navidrome has when only half of a save got through", async () => {
+  const { refresh, lists, failing } = setup();
+  await refresh.tick(NOW);
+  failing.add("updatePlaylist");
+  for (const mix of await refresh.row("s:demo", undefined, NOW + DAY_MS))
+    expect(lists.find((item) => item.id === mix.playlist)).toMatchObject({ name: mix.name, songs: mix.songs.map((song) => song.id) });
+});
+
+test("marking every song never empties the row and removes the playlists, an empty index doesn't", async () => {
+  const { db, refresh, lists } = setup(3);
+  await refresh.tick(NOW);
+  expect(lists.length).toBeGreaterThan(0);
+  const items = db.query<Record<string, string | number>, []>("select * from idx_items").all();
+  db.run("delete from idx_items");
+  await refresh.tick(NOW + DAY_MS);
+  expect(lists.length).toBeGreaterThan(0);
+  const add = db.query(
+    "insert into idx_items (server, kind, id, folder, name, norm, plays, data, generation) values ('s', 'song', ?, '1', 'n', 'n', 0, ?, 1)",
+  );
+  for (const item of items) {
+    add.run(item.id as string, item.data as string);
+    changeSong(db, "s:Demo", item.id as string, { never: true });
+  }
+  await refresh.tick(NOW + DAY_MS);
+  expect(lists).toEqual([]);
+  expect(await refresh.row("s:demo", undefined, NOW + DAY_MS)).toEqual([]);
+});
+
+test("plays under a spelling that is signed out still count, and one with an impossible date doesn't stop the mixes", async () => {
+  const { db, refresh, lists } = setup();
+  db.run("update plays set account = 's:DEMO'");
+  const song = { id: "0-0", artist: "Artist 0", title: "Song 0 0" };
+  recordPlay(db, "s:DEMO", "", { song, started: 8_640_000_000_000_001, listened: 200, finished: true });
+  await refresh.tick(NOW);
+  expect(lists.some((item) => item.name === "daily mix 1")).toBe(true);
 });

@@ -14,6 +14,8 @@ export interface Session {
   admin: boolean;
 }
 
+export const REMOTE_AGENT = "terminal · now playing";
+
 const MINUTE = 60_000;
 
 // Only the cookie's SHA-256 is stored, so a copy of the database can't be replayed as cookies;
@@ -131,11 +133,11 @@ export class SessionStore {
   }
 
   /** The Navidrome login of the account's most recently used browser, if one is still signed in. */
-  credentials(server: string, user: string): { user: string; token: string; salt: string } | null {
+  credentials(server: string, user: string, except?: string): { user: string; token: string; salt: string } | null {
     const row = this.db
       .query<RowData, [string, number]>("select * from sessions where server = ? and seen > ? order by seen desc")
       .all(server, this.now() - this.idleMs)
-      .find((item) => accountName(item.user) === accountName(user));
+      .find((item) => accountName(item.user) === accountName(user) && item.agent !== except);
     const secret = row && this.open(row.secret);
     if (!row || !secret) return null;
     const { token, salt } = JSON.parse(secret) as { token: string; salt: string };

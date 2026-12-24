@@ -1,9 +1,11 @@
 import type { Database } from "bun:sqlite";
-import { isOurs, signed } from "@lodesong/shared/made-mixes";
+import { isOurs, isPending, pendingName, signed } from "@lodesong/shared/made-mixes";
 import { accountName } from "./account-name";
 import type { Upstream } from "./config";
 import { DAILY_MIX, FRESH_FINDS } from "./made-for-you";
 import type { Mix } from "./mixes";
+import { removePlaylistCover } from "./playlist-covers";
+import { forgetPlaylist } from "./playlist-folders";
 import type { StatsSong as Song } from "./stats";
 import { type Credentials, subsonic } from "./subsonic";
 
@@ -12,7 +14,6 @@ interface Listed {
   name: string;
   owner?: string;
   comment?: string;
-  created?: string;
   changed?: string;
   readonly?: boolean;
   validUntil?: string;
@@ -21,7 +22,7 @@ interface Listed {
 interface Row {
   id: string;
   playlist: string | null;
-  asked: number;
+  pending: string;
   saved: string | null;
 }
 
@@ -36,7 +37,7 @@ export function createMadeTables(db: Database): void {
     description text not null default '',
     songs text not null default '[]',
     playlist text,
-    asked integer not null,
+    pending text not null default '',
     saved text,
     primary key (account, id)
   )`);
@@ -85,16 +86,17 @@ function claim(mixes: Mix[], rows: Map<string, Row>, mine: Listed[], artists: st
   for (const mix of mixes) {
     const row = rows.get(mix.id);
     const known = row?.playlist ? free.get(row.playlist) : undefined;
-    if (known && (isOurs(known) || (!row?.saved && !known.comment))) take(mix, known);
+    if (known && isOurs(known)) take(mix, known);
+    else if (row?.pending)
+      take(
+        mix,
+        [...free.values()].find((playlist) => playlist.name === row.pending),
+      );
   }
   for (const mix of mixes) {
     if (claimed.has(mix.id)) continue;
-    const row = rows.get(mix.id);
-    const answerLost = (playlist: Listed) =>
-      Boolean(row && !row.playlist && playlist.name === mix.name && !playlist.comment && Date.parse(playlist.created ?? "") >= row.asked);
     const candidates = [...free.values()].filter(
-      (playlist) =>
-        (kindOf(playlist.name) === kindOf(mix.name) && (isOurs(playlist) || madeBefore(playlist, artists))) || answerLost(playlist),
+      (playlist) => kindOf(playlist.name) === kindOf(mix.name) && (isOurs(playlist) || madeBefore(playlist, artists)),
     );
     take(mix, candidates.sort((a, b) => touched(b) - touched(a))[0]);
   }
@@ -109,7 +111,6 @@ export async function savePlaylists(
   key: string,
   mixes: Mix[],
   artists: string[],
-  now = Date.now(),
 ): Promise<boolean> {
   const listed = await subsonic<{ playlists?: { playlist?: Listed[] } }>(upstream, credentials, "getPlaylists");
   if (!listed?.playlists) return false;
@@ -118,15 +119,19 @@ export async function savePlaylists(
   );
   const rows = new Map(
     db
-      .query<Row, [string]>("select id, playlist, asked, saved from made_mixes where account = ?")
+      .query<Row, [string]>("select id, playlist, pending, saved from made_mixes where account = ?")
       .all(key)
       .map((row) => [row.id, row]),
   );
   const claimed = claim(mixes, rows, mine, artists);
   const link = db.query(
-    `insert into made_mixes (account, id, playlist, asked) values (?, ?, ?, ?)
-     on conflict (account, id) do update set playlist = excluded.playlist, asked = excluded.asked, saved = null`,
+    `insert into made_mixes (account, id, playlist, pending) values (?, ?, ?, ?)
+     on conflict (account, id) do update set playlist = excluded.playlist, pending = excluded.pending, saved = null`,
   );
+  const untouched = async (playlist: Listed) => {
+    const now = (await subsonic<{ playlist?: Listed }>(upstream, credentials, "getPlaylist", { id: playlist.id }))?.playlist;
+    return now?.name === playlist.name && (now.comment ?? "") === (playlist.comment ?? "");
+  };
   let complete = true;
   for (const [place, mix] of mixes.entries()) {
     const songId = mix.songs.map((song) => song.id);
@@ -134,29 +139,34 @@ export async function savePlaylists(
     const playlist = claimed.get(mix.id);
     const row = rows.get(mix.id);
     if (!playlist || row?.playlist !== playlist.id || row.saved !== saved) {
-      let id = playlist?.id;
-      if (id) {
-        if (!(await subsonic(upstream, credentials, "createPlaylist", { playlistId: id, songId }))) {
-          complete = false;
-          continue;
-        }
-      } else {
-        link.run(key, mix.id, null, Math.floor(now / 1000) * 1000);
-        const reply = await subsonic<{ playlist?: { id?: string } }>(upstream, credentials, "createPlaylist", { name: mix.name, songId });
-        id = reply?.playlist?.id;
-        if (!id) {
-          complete = false;
-          continue;
-        }
+      const pending = row?.pending || pendingName();
+      if (!playlist) link.run(key, mix.id, null, pending);
+      else if (!(await untouched(playlist))) {
+        complete = false;
+        continue;
       }
-      // Before the comment: a playlist whose comment call fails is found by this id, not made a second time.
-      if (row?.playlist !== id) link.run(key, mix.id, id, now);
+      const reply = await subsonic<{ playlist?: { id?: string } }>(upstream, credentials, "createPlaylist", {
+        ...(playlist ? { playlistId: playlist.id } : { name: pending }),
+        songId,
+      });
+      const id = reply && (playlist?.id ?? reply.playlist?.id);
+      if (!id) {
+        complete = false;
+        continue;
+      }
+      if (row?.playlist !== id) link.run(key, mix.id, id, pending);
+      // Navidrome has the new songs from here on, also when the new name doesn't get through.
+      db.query("update made_mixes set songs = ?, saved = '' where account = ? and id = ? and saved is not null").run(
+        JSON.stringify(songId),
+        key,
+        mix.id,
+      );
       const comment = signed(mix.description, mix.name);
       if (!(await subsonic(upstream, credentials, "updatePlaylist", { playlistId: id, name: mix.name, comment }))) {
         complete = false;
         continue;
       }
-      db.query("update made_mixes set name = ?, description = ?, songs = ?, saved = ? where account = ? and id = ?").run(
+      db.query("update made_mixes set name = ?, description = ?, songs = ?, saved = ?, pending = '' where account = ? and id = ?").run(
         mix.name,
         mix.description,
         JSON.stringify(songId),
@@ -169,9 +179,13 @@ export async function savePlaylists(
   }
   if (!complete) return false;
   const used = new Set([...claimed.values()].map((playlist) => playlist.id));
-  for (const playlist of mine)
-    if (isOurs(playlist) && !used.has(playlist.id) && !(await subsonic(upstream, credentials, "deletePlaylist", { id: playlist.id })))
-      complete = false;
+  for (const playlist of mine) {
+    if (used.has(playlist.id) || !(isOurs(playlist) || isPending(playlist.name))) continue;
+    if ((await untouched(playlist)) && (await subsonic(upstream, credentials, "deletePlaylist", { id: playlist.id }))) {
+      forgetPlaylist(db, key, playlist.id);
+      removePlaylistCover(db, key, playlist.id);
+    } else complete = false;
+  }
   const wanted = new Set(mixes.map((mix) => mix.id));
   for (const id of rows.keys()) if (!wanted.has(id)) db.query("delete from made_mixes where account = ? and id = ?").run(key, id);
   return complete;

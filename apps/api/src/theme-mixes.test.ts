@@ -93,3 +93,17 @@ test("a song on trial is in no mix by theme", () => {
     for (const mix of madeForYou(db, "s", "s:u", at(20_000 + day), NOW))
       if (mix.id !== "fresh-finds" && !mix.id.startsWith("daily-")) expect(mix.songs.map((song) => song.id)).not.toContain("0-0-9");
 });
+
+test("three artists who share genre, mood and decade make one theme, not three", () => {
+  const db = openLibraryDb(":memory:");
+  createIndexTables(db);
+  for (let a = 0; a < 3; a++)
+    for (let i = 0; i < 90; i++) {
+      const song = { id: `${a}-${i}`, artist: `Artist ${a}`, title: `Song ${a} ${i}`, genre: "gothic rock", year: 1984 };
+      db.query(
+        "insert into idx_items (server, kind, id, folder, name, norm, plays, data, generation) values ('s', 'song', ?, '1', 'n', 'n', 0, ?, 1)",
+      ).run(song.id, JSON.stringify(song));
+      if (i < 10) recordPlay(db, "s:u", "", { song, started: NOW - (i + 1) * DAY_MS, listened: 200, finished: true });
+    }
+  expect(themesOn(db, 20_000)).toHaveLength(1);
+});

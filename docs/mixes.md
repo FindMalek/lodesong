@@ -27,7 +27,7 @@ Songs marked "never in shuffle or radio" are left out. A song marked never leave
 Every five minutes the server looks whether someone's day or part of the day turned, their library changed, or they marked
 a song never. If so it makes the mixes again and writes the ones that changed into the same Navidrome playlists. Midnight is
 that of the time zone you last opened lodesong in (`TZ` of the server before that). It needs your login for this, so it stops
-when nobody opened lodesong for `SESSION_IDLE_DAYS`, unless you are the `INDEX_USER`.
+when nobody opened lodesong for `SESSION_IDLE_DAYS`, unless you are the `INDEX_USER` (on the first server, if you have more).
 
 Each of these playlists has a description that ends with its name and "by lodesong". That signature is how lodesong
 knows its own: it only ever rewrites and removes playlists that carry it. **Rename one, or change its description, and it is yours**: it stays as it is, and
@@ -70,7 +70,8 @@ They are in the **fresh finds** mix, and each slips into one daily mix on one da
 Only songs fetched this way can ever be removed. The likes and playlists of everyone signed in count. If one of them can't be
 read, or someone else used Navidrome since a song came (with another app, or signed out here), nothing is removed and
 fresh finds says who has to sign in. An account nobody listens with (a dashboard, a scrobbler) goes in
-`FRESH_MUSIC_IGNORE`. Any playlist keeps a song, whatever its name, except the ones lodesong makes and smart playlists. A removed song stays in `lyterion/.removed` in your music folder
+`FRESH_MUSIC_IGNORE`. Any playlist keeps a song, except the ones lodesong makes, smart playlists, and any other called
+`fresh finds` or `daily mix 1` to `6`. A removed song stays in `lyterion/.removed` in your music folder
 for 30 days, in case you want it back.
 Switching `FRESH_MUSIC` off leaves the songs on trial where they are; switched on again, each gets a whole week.
 

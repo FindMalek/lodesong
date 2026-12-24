@@ -29,7 +29,7 @@ import { pwaRoutes } from "./pwa";
 import { LoginLimiter } from "./rate-limit";
 import { lyterionHandOff, MusicBrainz, ReleaseWatch } from "./releases";
 import { IndexSync } from "./search-index";
-import { SessionStore } from "./sessions";
+import { REMOTE_AGENT, SessionStore } from "./sessions";
 import { createClientReporter, Telemetry } from "./telemetry";
 import { job, startTracing, Tracer, tracedRoutes } from "./tracing";
 import { MAX_UPLOAD_BYTES } from "./upload";
@@ -104,8 +104,8 @@ const listeners = {
     ...sessions.accounts(),
     ...config.upstreams.flatMap(({ id }) => (indexAccount(id) ? [`${id}:${config.indexUser}`] : [])),
   ],
-  credentials: (server: string, user: string) =>
-    sessions.credentials(server, user) ?? (accountName(user) === accountName(config.indexUser ?? "") ? indexAccount(server) : null),
+  credentials: (server: string, user: string, except?: string) =>
+    sessions.credentials(server, user, except) ?? (accountName(user) === accountName(config.indexUser ?? "") ? indexAccount(server) : null),
 };
 if (config.freshMusic && config.lyterion && !config.publicDemo)
   new FreshMusic({
@@ -124,7 +124,13 @@ followSync?.start();
 const mixRefresh =
   config.publicDemo || config.demoSeed
     ? null
-    : new MixRefresh({ db: library, upstreams: config.upstreams, ...listeners, genres: artistGenres });
+    : new MixRefresh({
+        db: library,
+        upstreams: config.upstreams,
+        accounts: listeners.accounts,
+        credentials: (server, user) => listeners.credentials(server, user, REMOTE_AGENT),
+        genres: artistGenres,
+      });
 mixRefresh?.start();
 const covers = new CoverCache(join(config.dataDir, "covers"), config.coverCacheMb * 1024 * 1024);
 queueDepth("cover_misses", () => covers.inFlight);
