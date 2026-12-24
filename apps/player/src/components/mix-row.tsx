@@ -1,3 +1,5 @@
+import type { Mix as SavedMix } from "@lodesong/shared/library";
+import { signed } from "@lodesong/shared/made-mixes";
 import { Alert, AlertAction, AlertTitle } from "@lodesong/ui/components/alert";
 import { Button } from "@lodesong/ui/components/button";
 import { useQuery } from "@tanstack/react-query";
@@ -11,17 +13,11 @@ import { MixRowSkeleton } from "@/components/skeletons";
 import { player } from "@/lib/player";
 import { queries, queryClient } from "@/lib/queries";
 import { rpc } from "@/lib/rpc";
-import { api, getUser } from "@/lib/subsonic";
+import { getUser } from "@/lib/subsonic";
 import type { Playlist, Song } from "@/lib/types";
 
-interface Mix {
-  id: string;
-  name: string;
-  description: string;
-  songs: Song[];
-}
+type Mix = SavedMix & { songs: Song[] };
 
-const SAVED_KEY = "keep-player:mixes-saved";
 const SEEN_KEY = "keep-player:mixes-seen";
 
 function hadMixes(): boolean {
@@ -32,75 +28,47 @@ function hadMixes(): boolean {
   }
 }
 
-function now() {
-  const date = new Date();
-  const tz = date.getTimezoneOffset();
-  const hour = date.getHours();
-  const slot = hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 17 ? "afternoon" : hour >= 17 && hour < 22 ? "evening" : "night";
-  return { day: Math.floor((date.getTime() - tz * 60_000) / 86_400_000), hour, tz, slot };
-}
+/** Once each: a playlist deleted here must not come back into the list by itself. */
+const listed = new Set<string>();
 
-// Mixes are real Navidrome playlists, replaced in place when they turn over, so every client has them too.
-// Doing it twice just writes the same songs.
-async function saveAsPlaylists(stamp: string, mixes: Mix[]): Promise<Playlist[]> {
-  try {
-    if (localStorage.getItem(SAVED_KEY) === stamp) return [];
-    localStorage.setItem(SAVED_KEY, stamp);
-  } catch {
-    return [];
-  }
-  const playlists = await api<{ playlists?: { playlist?: Playlist[] } }>("getPlaylists").catch(() => null);
-  const mine = (playlists?.playlists?.playlist ?? []).filter((playlist) => playlist.owner === getUser());
-  const made = await Promise.all(
-    mixes.map(async (mix) => {
-      // Its name is one people use too, so theirs isn't written over.
-      const ours = (playlist: Playlist) => mix.id !== "fresh-finds" || playlist.comment?.startsWith("new to your library");
-      const existing = mine.find((playlist) => playlist.name === mix.name && ours(playlist));
-      const songId = mix.songs.map((song) => song.id);
-      const reply = await api<{ playlist?: { id: string } }>(
-        "createPlaylist",
-        existing ? { playlistId: existing.id, songId } : { name: mix.name, songId },
-      ).catch(() => null);
-      const id = existing?.id ?? reply?.playlist?.id;
-      if (id) await api("updatePlaylist", { playlistId: id, comment: mix.description }).catch(() => undefined);
-      if (existing || !id) return null;
-      const playlist: Playlist = {
-        id,
+/** The server made these after the list was read. A refetch could undo a delete still waiting out its undo. */
+function listNew(mixes: Mix[]): void {
+  const fresh = mixes.filter((mix) => mix.playlist && !listed.has(`${mix.playlist}:${mix.name}`));
+  if (!fresh.length) return;
+  queryClient.setQueryData(queries.playlists().queryKey, (current?: Playlist[]) => {
+    if (!current) return current;
+    const byId = new Map(current.map((playlist) => [playlist.id, playlist]));
+    for (const mix of fresh) {
+      const id = mix.playlist as string;
+      listed.add(`${id}:${mix.name}`);
+      byId.set(id, {
+        ...(byId.get(id) ?? { id, owner: getUser() ?? undefined }),
         name: mix.name,
-        owner: getUser() ?? undefined,
-        comment: mix.description,
+        comment: signed(mix.description, mix.name),
         songCount: mix.songs.length,
         duration: mix.songs.reduce((total, song) => total + (song.duration ?? 0), 0),
-      };
-      return playlist;
-    }),
-  );
-  const created = made.filter((playlist): playlist is Playlist => playlist !== null);
-  return created;
+      });
+    }
+    return [...byId.values()];
+  });
 }
 
 export function MixRow() {
-  const { day, hour, tz, slot } = now();
   const mixes = useQuery(
     rpc.mixes.queryOptions({
-      input: { day, hour, tz },
-      staleTime: (query) => (query.state.data?.mixes.length ? 60 * 60_000 : 0),
-      refetchOnWindowFocus: false,
+      input: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      staleTime: (query) => (query.state.data?.mixes.length ? 5 * 60_000 : 0),
+      refetchOnWindowFocus: true,
       placeholderData: (previous) => previous,
-      select: (result) => result.mixes as Mix[],
     }),
   );
-  const { data } = mixes;
+  const data = mixes.data?.mixes as Mix[] | undefined;
+  const day = mixes.data?.day;
   const playlists = useQuery({ ...queries.playlists(), refetchOnMount: false }).data;
+  const ready = Boolean(playlists);
   useEffect(() => {
-    // New playlists go straight into the cached list: a refetch could undo a delete still waiting out its undo.
-    if (!data?.length || mixes.isPlaceholderData) return;
-    const finds = data.find((mix) => mix.id === "fresh-finds")?.songs.map((song) => song.id) ?? [];
-    void saveAsPlaylists([day, slot, ...finds].join(":"), data).then((created) => {
-      if (created.length)
-        queryClient.setQueryData(queries.playlists().queryKey, (current?: Playlist[]) => (current ? [...current, ...created] : current));
-    });
-  }, [data, day, slot, mixes.isPlaceholderData]);
+    if (ready && data) listNew(data);
+  }, [data, ready]);
   useEffect(() => {
     if (!mixes.isSuccess) return;
     try {
@@ -126,10 +94,10 @@ export function MixRow() {
   if (!data?.length) return null;
   return (
     <Section title="made for you">
-      <ul aria-label="made for you" className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3">
+      <ul aria-label="made for you" className="flex gap-3 overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
         {data.map((mix) => {
-          const playlist = playlists?.find((item) => item.name === mix.name && item.owner === getUser());
-          const href = playlist ? `/playlist/${playlist.id}` : undefined;
+          const deleted = playlists && !playlists.some((item) => item.id === mix.playlist);
+          const href = mix.playlist && !deleted ? `/playlist/${mix.playlist}` : undefined;
           const cover = (
             <span className="relative block aspect-square w-full overflow-hidden border">
               <Aura id={`${mix.id}-${day}`} songs={mix.songs} className="size-full" />
@@ -140,7 +108,7 @@ export function MixRow() {
             </span>
           );
           return (
-            <li key={mix.id} className="group/mix relative flex flex-col gap-1">
+            <li key={mix.id} className="group/mix relative flex w-40 shrink-0 flex-col gap-1">
               {href ? (
                 <Link href={href} aria-label={mix.name}>
                   {cover}
@@ -156,7 +124,7 @@ export function MixRow() {
               >
                 <PlayIcon className="fill-current" />
               </Button>
-              <span className="line-clamp-2 text-muted-foreground text-xs" title={mix.description}>
+              <span className="line-clamp-2 h-8 text-muted-foreground text-xs" title={mix.description}>
                 {mix.description}
               </span>
             </li>

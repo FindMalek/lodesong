@@ -10,14 +10,9 @@ const SHOW_AFTER_MS = 150;
 export function MixRowSkeleton() {
   return (
     <Section title="made for you">
-      <div
-        aria-hidden
-        data-testid="mixes-skeleton"
-        style={{ gridAutoRows: 0 }}
-        className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] grid-rows-1 gap-x-3 overflow-hidden"
-      >
+      <div aria-hidden data-testid="mixes-skeleton" className="flex gap-3 overflow-hidden">
         {["a", "b", "c", "d", "e", "f", "g", "h"].map((key) => (
-          <div key={key} className="flex flex-col gap-1">
+          <div key={key} className="flex w-40 shrink-0 flex-col gap-1">
             <Skeleton className="aspect-square w-full" />
             <div className="flex h-8 flex-col justify-start gap-1 pt-0.5">
               <Skeleton className="h-3 w-full" />

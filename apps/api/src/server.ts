@@ -23,6 +23,7 @@ import { LrcWriter } from "./lrc-writer";
 import { LyricsService } from "./lyrics";
 import { LyterionTrials } from "./lyterion-trials";
 import { Metrics, queueDepth } from "./metrics";
+import { MixRefresh } from "./mix-refresh";
 import type { ShareKind } from "./og";
 import { pwaRoutes } from "./pwa";
 import { LoginLimiter } from "./rate-limit";
@@ -98,6 +99,14 @@ const releases = musicbrainz
 releases?.start();
 const indexAccount = (server: string) =>
   config.indexUser && config.upstreams[0]?.id === server ? indexCredentials(config.upstreams[0])() : null;
+const listeners = {
+  accounts: () => [
+    ...sessions.accounts(),
+    ...config.upstreams.flatMap(({ id }) => (indexAccount(id) ? [`${id}:${config.indexUser}`] : [])),
+  ],
+  credentials: (server: string, user: string) =>
+    sessions.credentials(server, user) ?? (accountName(user) === accountName(config.indexUser ?? "") ? indexAccount(server) : null),
+};
 if (config.freshMusic && config.lyterion && !config.publicDemo)
   new FreshMusic({
     db: library,
@@ -105,17 +114,16 @@ if (config.freshMusic && config.lyterion && !config.publicDemo)
     deezer: new Deezer(),
     trials: new LyterionTrials(config.lyterion),
     admins: () => sessions.adminAccounts(),
-    accounts: () => [
-      ...sessions.accounts(),
-      ...config.upstreams.flatMap(({ id }) => (indexAccount(id) ? [`${id}:${config.indexUser}`] : [])),
-    ],
-    credentials: (server, user) =>
-      sessions.credentials(server, user) ?? (accountName(user) === accountName(config.indexUser ?? "") ? indexAccount(server) : null),
+    ...listeners,
     ignored: config.freshMusicIgnore,
   }).start();
 else freeze(library);
 const followSync = config.lyterion ? new FollowSync(library, config.lyterion, () => sessions.adminAccounts()) : null;
 followSync?.start();
+const mixRefresh = config.publicDemo
+  ? null
+  : new MixRefresh({ db: library, upstreams: config.upstreams, ...listeners, genres: artistGenres });
+mixRefresh?.start();
 const covers = new CoverCache(join(config.dataDir, "covers"), config.coverCacheMb * 1024 * 1024);
 queueDepth("cover_misses", () => covers.inFlight);
 queueDepth("lyrics_backfill", () => [...backfills.values()].reduce((total, backfill) => total + backfill.queued, 0));
@@ -144,6 +152,7 @@ const api = createApi({
   musicbrainz,
   artistGenres,
   followSync,
+  mixRefresh,
   devices: config.oneSession && !config.publicDemo ? new DeviceHub() : null,
   groq: config.groq,
   audiomuseUrl: config.audiomuseUrl,

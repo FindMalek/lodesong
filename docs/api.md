@@ -22,7 +22,7 @@ curl -H "Authorization: Bearer $TOKEN" "https://your-player/api/stats/forgotten?
 | `GET /api/history`, `POST /api/history` | your plays; record one. Send a `key` and a retry of the same play is not counted twice |
 | `GET /api/stats?from&to&tz` | your listening in a range |
 | `GET /api/stats/forgotten?days` | favourites you haven't played in a while |
-| `GET /api/mixes?day&hour&tz` | everything made for you right now |
+| `GET /api/mixes?zone` | everything made for you right now |
 | `GET /api/follows`, `PUT /api/follows` | artists you follow; follow, pin or unfollow one |
 | `POST /api/follows/sync` | follow the artists you follow on Spotify, through Lyterion (admins) |
 | `GET /api/releases`, `POST /api/releases/{id}/get` | new releases by artists you follow; hand one to Lyterion |

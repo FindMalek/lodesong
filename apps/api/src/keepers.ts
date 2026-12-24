@@ -1,3 +1,4 @@
+import { isOurs } from "@lodesong/shared/made-mixes";
 import type { Upstream } from "./config";
 import { holdsTrials } from "./made-for-you";
 import { type Credentials, subsonic } from "./subsonic";
@@ -7,6 +8,7 @@ const KEEP_RATING = 4;
 interface RawPlaylist {
   id?: unknown;
   name?: unknown;
+  comment?: unknown;
   validUntil?: unknown;
 }
 
@@ -47,7 +49,8 @@ export async function wantedBy(upstream: Upstream, credentials: Credentials, son
       continue;
     }
     // `validUntil` is a smart playlist: its rules picked the song, not a person.
-    if (holdsTrials(playlist.name) || playlist.validUntil) continue;
+    const comment = typeof playlist.comment === "string" ? playlist.comment : null;
+    if (holdsTrials(playlist.name) || isOurs({ name: playlist.name, comment }) || playlist.validUntil) continue;
     const found = await subsonic<{ playlist?: { entry?: { id?: unknown }[] } }>(upstream, credentials, "getPlaylist", { id: playlist.id });
     if (!found?.playlist) complete = false;
     for (const entry of found?.playlist?.entry ?? []) if (typeof entry.id === "string" && songs.includes(entry.id)) wanted.add(entry.id);

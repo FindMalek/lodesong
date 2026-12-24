@@ -28,6 +28,7 @@ import { ListenRooms, type Peer } from "./listen";
 import type { LyricsService } from "./lyrics";
 import { forgetMisses, lyricsCoverageReport, missingLyrics } from "./lyrics-coverage";
 import { lyricsCoverage, queryLyrics } from "./lyrics-search";
+import type { MixRefresh } from "./mix-refresh";
 import { momentNotes } from "./moments";
 import { ShareCards, type ShareKind } from "./og";
 import { originOf } from "./origin-of";
@@ -186,6 +187,7 @@ export interface ApiOptions {
   musicbrainz?: MusicBrainz | null;
   artistGenres?: ArtistGenres | null;
   followSync?: FollowSync | null;
+  mixRefresh?: MixRefresh | null;
   rooms?: ListenRooms;
   devices?: DeviceHub | null;
   feedback?: FeedbackTarget | null;
@@ -244,6 +246,7 @@ export function createApi({
   musicbrainz = null,
   artistGenres = null,
   followSync = null,
+  mixRefresh = null,
   devices = null,
   groq = null,
   audiomuseUrl = null,
@@ -288,8 +291,6 @@ export function createApi({
   const rpcHandler = createRpc({
     library,
     updates,
-    groq,
-    fetcher,
     upstreamFor,
     foldersFor,
     likesFor,
@@ -298,6 +299,7 @@ export function createApi({
     releases,
     artistGenres,
     followSync,
+    mixRefresh,
     publicDemo,
   });
 

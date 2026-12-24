@@ -1,3 +1,4 @@
+import { describe } from "@lodesong/shared/made-mixes";
 import { Badge } from "@lodesong/ui/components/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@lodesong/ui/components/breadcrumb";
 import { Button } from "@lodesong/ui/components/button";
@@ -659,7 +660,7 @@ export function PlaylistPage({ id }: { id: string }) {
         </span>
         <EditableText
           label="description"
-          value={playlist.comment ?? ""}
+          value={describe(playlist)}
           editable={editable}
           reserve={canEdit(playlist)}
           placeholder="add a description"

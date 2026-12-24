@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { normalize } from "@lodesong/shared/normalize";
 import { type Features, featuresFor } from "./audiomuse";
 import { createFindTables, findsVersion, markMixed, pausedReason, trials } from "./fresh-finds";
+import { localTime } from "./local-time";
 import { FRESH_FINDS } from "./made-for-you";
 import { discoveryLane, FAMILIAR_WINDOW_DAYS, familiarShare, LEAST_FAMILIAR } from "./mix-discovery";
 import { ARTIST_CAP, artistFamilies, closest, type Family, roundRobin, sample, todaysArtists } from "./mix-pool";
@@ -9,6 +10,7 @@ import { rankByTaste, type Signal } from "./mix-scoring";
 import { readPrefs } from "./prefs";
 import { listFollows, syncAutoFollows } from "./releases";
 import { genresOf, type StatsSong as Song } from "./stats";
+import { moodsOf, type Theme, themeMixes, themesOf } from "./theme-mixes";
 
 const DAY = 86_400_000;
 const WINDOW_DAYS = 90;
@@ -27,6 +29,12 @@ const DISCOVER_SIZE = 30;
 const DISCOVER_KNOWN = 0.6;
 const DAYLIST_SIZE = 40;
 const DAYLIST_AVOIDS_DAYS = 1;
+const DAYLIST_ARTISTS = 6;
+const DAYLIST_GENRE_ARTISTS = 10;
+const DAYLIST_GENRES = 8;
+const DAYLIST_GENRE_RESTS = 2;
+const SAME_WEEKDAY = 3;
+const DAYLIST_MOODS = new Set(["melancholy", "chill", "happy"]);
 const RADAR_DAYS = 30;
 const RADAR_SIZE = 40;
 const ON_THIS_DAY_SPREAD = 3;
@@ -47,10 +55,11 @@ const SLOTS = [
 export type Slot = (typeof SLOTS)[number][0];
 
 export function slotOf(hour: number): Slot {
-  const h = hour < 5 ? hour + 24 : hour;
+  const h = hour < NIGHT_ENDS ? hour + 24 : hour;
   return SLOTS.find(([, from, to]) => h >= from && h < to)?.[0] ?? "night";
 }
 
+const NIGHT_ENDS = 5;
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 /** Day 0 (1970-01-01) was a Thursday. */
 const weekdayOf = (day: number) => (day + 4) % 7;
@@ -347,11 +356,19 @@ export function blend(
   return shuffle(picked, random);
 }
 
-const artistNames = (l: Listening, artists: string[]) =>
+export const artistNames = (l: Listening, artists: string[]) =>
   artists
     .slice(0, 3)
     .map((artist) => l.byArtist.get(artist)?.[0]?.artist ?? artist)
     .join(", ");
+
+export const artistsOf = (db: Database, server: string): string[] =>
+  db
+    .query<{ artist: string }, [string]>(
+      "select distinct json_extract(data, '$.artist') as artist from idx_items where server = ? and kind = 'song' and json_extract(data, '$.artist') != ''",
+    )
+    .all(server)
+    .map((row) => row.artist);
 
 export function createMixTables(db: Database): void {
   createFindTables(db);
@@ -363,19 +380,24 @@ export function createMixTables(db: Database): void {
     keys text not null,
     primary key (account, day, id)
   )`);
+  if (!db.query("select 1 from pragma_table_info('mix_days') where name = 'name'").get())
+    db.run("alter table mix_days add column name text not null default ''");
 }
 
-function remembered(
-  db: Database,
-  account: string,
-  from: number,
-  to: number,
-): { day: number; id: string; description: string; keys: string[] }[] {
+interface Stored {
+  day: number;
+  id: string;
+  name: string;
+  description: string;
+  keys: string[];
+}
+
+export function remembered(db: Database, account: string, from: number, to: number, kind: string): Stored[] {
   return db
-    .query<{ day: number; id: string; description: string; keys: string }, [string, number, number]>(
-      "select day, id, description, keys from mix_days where account = ? and day >= ? and day <= ? order by id",
+    .query<Omit<Stored, "keys"> & { keys: string }, [string, number, number, string]>(
+      "select day, id, name, description, keys from mix_days where account = ? and day >= ? and day <= ? and id like ? order by id",
     )
-    .all(account, from, to)
+    .all(account, from, to, `${kind}%`)
     .map((row) => ({ ...row, keys: parseKeys(row.keys) }));
 }
 
@@ -388,29 +410,41 @@ function parseKeys(text: string): string[] {
   }
 }
 
-/** A client's day, kept within two days of the server's: it keys what is stored and pruned. */
-export function nearToday(day: number, now: number): number {
-  const today = Math.floor(now / DAY);
-  return Math.abs(day - today) <= 2 ? day : today;
-}
-
-function remember(db: Database, account: string, day: number, mixes: Mix[]): void {
+export function remember(db: Database, account: string, day: number, kind: string, mixes: Mix[]): void {
   db.transaction(() => {
-    db.query("delete from mix_days where account = ? and (day < ? or day = ?)").run(account, day - KEEP_DAYS, day);
+    db.query("delete from mix_days where account = ? and (day < ? or (day = ? and id like ?))").run(
+      account,
+      day - KEEP_DAYS,
+      day,
+      `${kind}%`,
+    );
     for (const mix of mixes)
-      db.query("insert or replace into mix_days (account, day, id, description, keys) values (?, ?, ?, ?, ?)").run(
+      db.query("insert or replace into mix_days (account, day, id, name, description, keys) values (?, ?, ?, ?, ?, ?)").run(
         account,
         day,
         mix.id,
+        mix.name,
         mix.description,
         JSON.stringify([...new Set(mix.songs.map(keyOf))]),
       );
   })();
 }
 
+/** Made the first time it is asked for that day, then the same until the day is over: what was saved to navidrome is what home shows. */
+function once(db: Database, l: Listening, account: string, day: number, id: string, keep: boolean, make: () => Mix | null): Mix | null {
+  if (!keep) return make();
+  const stored = remembered(db, account, day, day, id).filter((row) => row.id === id);
+  const [kept] = fromStored(l, stored);
+  if (kept) return kept;
+  const made = make();
+  if (made) remember(db, account, day, id, [{ ...made, id }]);
+  return made;
+}
+
 function heardInMixes(db: Database, account: string, from: number, to: number): Avoid {
   const heard: Avoid = new Map();
-  for (const row of remembered(db, account, from, to)) for (const key of row.keys) heard.set(key, Math.max(heard.get(key) ?? 0, row.day));
+  for (const row of remembered(db, account, from, to, "daily-"))
+    for (const key of row.keys) heard.set(key, Math.max(heard.get(key) ?? 0, row.day));
   return heard;
 }
 
@@ -425,16 +459,18 @@ function seedsFor(l: Listening, account: string, day: number): string[] {
     .map((item) => item.artist);
 }
 
-type Stored = { id: string; description: string; keys: string[] };
-
-function fromStored(l: Listening, rows: Stored[]): Mix[] {
+export function fromStored(
+  l: Listening,
+  rows: Pick<Stored, "id" | "name" | "description" | "keys">[],
+  fresh: Listening["fresh"] = [],
+): Mix[] {
   const library = new Map<string, Song>();
   for (const songs of l.byArtist.values()) for (const song of songs) if (!library.has(keyOf(song))) library.set(keyOf(song), song);
-  for (const { song } of l.fresh) library.set(keyOf(song), song);
+  for (const { song } of fresh) library.set(keyOf(song), song);
   return rows
     .map((row) => ({
       id: row.id,
-      name: row.id.replace("daily-", "daily mix "),
+      name: row.name || row.id.replace("daily-", "daily mix "),
       description: row.description,
       songs: row.keys.map((key) => library.get(key)).filter((song): song is Song => Boolean(song)),
     }))
@@ -473,7 +509,7 @@ function freshFinds(db: Database, fresh: Listening["fresh"]): Mix | null {
 }
 
 function daily(db: Database, l: Listening, account: string, day: number, keep = true): Mix[] {
-  const stored = fromStored(l, remembered(db, account, day, day));
+  const stored = fromStored(l, remembered(db, account, day, day, "daily-"), l.fresh);
   if (stored.length >= MIXES) return stored;
   const avoid = heardInMixes(db, account, day - KEEP_DAYS, day - 1);
   for (const [key, last] of avoid) if (l.playedKeys.has(key) && last < day - KNOWN_REST_DAYS) avoid.delete(key);
@@ -510,10 +546,11 @@ function daily(db: Database, l: Listening, account: string, day: number, keep = 
   });
   if (stored.length >= mixes.length) return stored;
   markMixed(db, account, slipIn(l, families, mixes, day), day);
-  if (keep) remember(db, account, day, mixes);
+  if (keep) remember(db, account, day, "daily-", mixes);
   return fromStored(
     l,
-    mixes.map((mix) => ({ id: mix.id, description: mix.description, keys: [...new Set(mix.songs.map(keyOf))] })),
+    mixes.map((mix) => ({ ...mix, keys: [...new Set(mix.songs.map(keyOf))] })),
+    l.fresh,
   );
 }
 
@@ -592,34 +629,65 @@ function onThisDay(db: Database, l: Listening, account: string, now: number): Mi
   return { id: "on-this-day", name: "on this day", description: `what you played around ${date} last year`, songs };
 }
 
-function daylist(db: Database, l: Listening, account: string, day: number, slot: Slot, tzMinutes: number, today: Mix[]): Mix | null {
+function daylist(
+  db: Database,
+  l: Listening,
+  themes: Theme[],
+  account: string,
+  { day, slot, zone }: { day: number; slot: Slot; zone: string },
+  today: Mix[],
+): Mix | null {
+  const weekday = weekdayOf(day);
   const counts = new Map<string, number>();
   for (const play of l.plays) {
     if (!play.song.artist) continue;
-    const hour = Math.floor(((play.started - tzMinutes * 60_000) % DAY) / 3_600_000);
-    if (slotOf((hour + 24) % 24) !== slot) continue;
     const artist = normalize(play.song.artist);
-    counts.set(artist, (counts.get(artist) ?? 0) + 1);
+    const local = localTime(zone, play.started);
+    if (slotOf(local.hour) !== slot || !l.byArtist.has(artist)) continue;
+    counts.set(artist, (counts.get(artist) ?? 0) + (weekdayOf(eveningOf(local)) === weekday ? SAME_WEEKDAY : 1));
   }
-  const artists = [...counts.entries()]
-    .filter(([artist]) => l.byArtist.has(artist))
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6)
-    .map(([artist]) => artist);
-  if (!artists.length) return null;
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([artist]) => artist);
+  if (!ranked.length) return null;
+  const random = seeded(`${account}:${day}:${slot}`);
+  const lately = remembered(db, account, day - DAYLIST_GENRE_RESTS, day, "daylist-").map((row) => row.name);
+  const genres = themes
+    .filter((theme) => theme.kind === "genre" && !lately.some((name) => name.includes(` ${theme.name} `)))
+    .map((theme) => ({
+      theme,
+      artists: ranked.filter((artist) => theme.played.includes(artist)),
+      plays: theme.played.reduce((sum, artist) => sum + (counts.get(artist) ?? 0), 0),
+    }))
+    .filter((entry) => entry.artists.length > 1)
+    .sort((a, b) => b.plays - a.plays || a.theme.name.localeCompare(b.theme.name))
+    .slice(0, DAYLIST_GENRES)
+    .map((entry) => ({ ...entry, score: Math.sqrt(entry.plays) * (0.5 + random()) }))
+    .sort((a, b) => b.score - a.score);
+  const genre = genres[0];
+  const artists = genre ? sample(genre.artists, DAYLIST_GENRE_ARTISTS, random) : ranked.slice(0, DAYLIST_ARTISTS);
+  const reserve = genre ? [...new Set([...genre.artists, ...genre.theme.played, ...genre.theme.unheard])] : [];
   const avoid = heardInMixes(db, account, day - DAYLIST_AVOIDS_DAYS, day);
   for (const mix of today) for (const song of mix.songs) avoid.set(keyOf(song), day);
   for (const key of l.liked) avoid.delete(key);
-  const songs = blend(l, artists, DAYLIST_SIZE, seeded(`${account}:${day}:${slot}`), { avoid });
-  return { id: "daylist", name: "daylist", description: `${WEEKDAYS[weekdayOf(day)]} ${slot}: ${artistNames(l, artists)}`, songs };
+  const songs = blend(l, artists, DAYLIST_SIZE, random, { avoid, reserve: reserve.filter((artist) => !artists.includes(artist)) });
+  const mood = genre && moodsOf(genre.theme.name).find((label) => DAYLIST_MOODS.has(label) && !genre.theme.name.includes(label));
+  const when = `${WEEKDAYS[weekday]} ${slot}`;
+  return {
+    id: "daylist",
+    name: `daylist · ${[mood, genre?.theme.name, when].filter(Boolean).join(" ")}`,
+    description: `${when}: ${artistNames(l, artists)}`,
+    songs,
+  };
 }
 
-/** `day` is the browser's local days since the epoch, `hour` its local hour, `tzMinutes` its `getTimezoneOffset()`. */
+/** After midnight it is still the night of the day before. */
+const eveningOf = ({ day, hour }: { day: number; hour: number }) => (hour < NIGHT_ENDS ? day - 1 : day);
+
+/** `day` and `hour` are the listener's own (`localTime`). A null `liked` is a likes list that couldn't be read: nothing made then is kept. */
 export function madeForYou(
   db: Database,
   server: string,
   account: string,
-  { day, hour, tzMinutes }: { day: number; hour: number; tzMinutes: number },
+  { day, hour, zone }: { day: number; hour: number; zone: string },
   now = Date.now(),
   boosted: Set<string> = new Set(),
   liked: Set<string> | null = new Set(),
@@ -632,20 +700,39 @@ export function madeForYou(
   // The radar follows who you follow, auto-follows included, so they must be current before it is built.
   syncAutoFollows(db, account, now);
   const today = daily(db, l, account, day, liked !== null);
+  const themes = themesOf(l);
+  // Until there are six daily mixes every play still changes a lot, so the rest is made again each time.
+  const settled = liked !== null && today.length === MIXES;
+  const friday = lastFriday(day);
+  const slot = slotOf(hour);
+  const night = eveningOf({ day, hour });
+  const list = once(db, l, account, night, `daylist-${slot}`, settled, () =>
+    daylist(db, l, themes, account, { day: night, slot, zone }, today),
+  );
+  const found = once(db, l, account, friday, "discover-weekly", settled, () => discover(l, account, friday, boosted));
   return [
-    ...today,
+    list && { ...list, id: "daylist" },
+    ...themeMixes(db, l, themes, account, day, today, liked !== null),
     freshFinds(db, l.fresh),
-    discover(l, account, lastFriday(day), boosted),
+    found,
     releaseRadar(db, l, account, now),
-    onThisDay(db, l, account, now),
-    daylist(db, l, account, day, slotOf(hour), tzMinutes, today),
+    once(db, l, account, day, "on-this-day", settled, () => onThisDay(db, l, account, now)),
+    ...today,
   ].filter((mix): mix is Mix => mix !== null);
 }
 
-export function mixesVersion(db: Database, server: string, account: string): string {
+/** Whether today's six daily mixes are made: from then on a play changes nothing until the next turn. */
+export const isSettled = (db: Database, account: string, day: number): boolean =>
+  remembered(db, account, day, day, "daily-").length === MIXES;
+
+export const playsVersion = (db: Database, account: string): string => {
   const plays = db
     .query<{ count: number; last: number | null }, [string]>("select count(*) as count, max(rowid) as last from plays where account = ?")
     .get(account);
+  return `${plays?.count}:${plays?.last}`;
+};
+
+export function mixesVersion(db: Database, server: string, account: string): string {
   // The index tables exist only once the index has run.
   const synced = (() => {
     try {
@@ -660,9 +747,7 @@ export function mixesVersion(db: Database, server: string, account: string): str
   const follows = listFollows(db, account)
     .map((follow) => follow.name)
     .join(",");
-  return Bun.hash(
-    `${plays?.count}:${plays?.last}:${synced}:${never ?? ""}:${follows}:${findsVersion(db, account)}:${pausedReason(db) ?? ""}`,
-  ).toString(36);
+  return Bun.hash(`${synced}:${never ?? ""}:${follows}:${findsVersion(db, account)}:${pausedReason(db) ?? ""}`).toString(36);
 }
 
 export function dailyMixes(
