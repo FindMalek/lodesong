@@ -64,7 +64,7 @@ export function MixRow() {
     rpc.mixes.queryOptions({
       input: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       staleTime: (query) => (query.state.data?.mixes.length ? REFRESH_MS : 0),
-      refetchOnWindowFocus: true,
+      refetchOnWindowFocus: (query) => Boolean(query.state.data?.mixes.length),
       refetchInterval: REFRESH_MS,
       placeholderData: (previous) => previous,
     }),
