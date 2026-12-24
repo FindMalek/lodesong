@@ -261,7 +261,7 @@ test("new songs are saved for someone who never played anything here", async () 
 
 test("a person's own playlist without a description stays theirs when an answer is lost", async () => {
   const { refresh, lists, failing } = setup(12, [{ id: "own", name: "daily mix 1" }]);
-  failing.add("answer");
+  failing.add("createPlaylist");
   await refresh.tick(NOW);
   failing.clear();
   await refresh.tick(NOW);
