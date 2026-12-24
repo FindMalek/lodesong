@@ -129,12 +129,12 @@ function withNavidrome(answer: (user: string, calls: number) => Response | Promi
     idleSeconds: 60,
     trustProxy: false,
   });
-  const client = (user: string) => {
+  const client = (user: string, input: { zone?: string } = { zone: "UTC" }) => {
     const session = own.create({ server: "default", user, token: "t", salt: "s", agent: "" });
     const rpc = createKeepClient("http://app/api/rpc", { "x-lodesong": "1", cookie: `kp_session=${session}` }, (request) =>
       made.rpc(request),
     );
-    return () => rpc.mixes({ zone: "UTC" });
+    return () => rpc.mixes(input);
   };
   const stored = () => library.query<{ n: number }, []>("select count(*) as n from mix_days").get()?.n;
   return { client, library, stored, calls: () => calls, stop: () => navidrome.stop(true) };
@@ -144,6 +144,13 @@ const starred = (...ids: unknown[]) => Response.json({ "subsonic-response": { st
 const likes = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ id: `Hurt-${from + i}` }));
 const idsOf = (result: { mixes: { id: string; songs: { id: string }[] }[] }, mix: string) =>
   result.mixes.find((item) => item.id === mix)?.songs.map((item) => item.id) ?? [];
+
+test("a page left open from before the server saved the mixes gets none to save itself", async () => {
+  const navidrome = withNavidrome(() => starred());
+  expect(idsOf(await navidrome.client("demo")(), "daily-1")).toHaveLength(50);
+  expect((await navidrome.client("demo", { day: 20_000, hour: 9, tz: 0 } as object)()).mixes).toEqual([]);
+  navidrome.stop();
+});
 
 test("the songs you like in navidrome lead your daily mix", async () => {
   const liked = likes(0, 50);

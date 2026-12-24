@@ -33,19 +33,16 @@ export interface Theme {
   plays: number;
 }
 
+const WORDS = VIBES.flatMap(({ label, genres }) =>
+  [...genres, ...(MORE_GENRES[label] ?? [])].map((word) => ({ label, word: normalize(word) })),
+);
+
 /** The longest match wins, so "dream pop" is dreamy and not happy like "pop". */
 export function moodsOf(genre: string): string[] {
   const text = ` ${normalize(genre)} `;
-  let longest = 0;
-  let moods: string[] = [];
-  for (const { label, genres } of VIBES)
-    for (const word of [...genres, ...(MORE_GENRES[label] ?? [])].map(normalize)) {
-      if (word.length < longest || !text.includes(` ${word} `)) continue;
-      if (word.length > longest) moods = [];
-      longest = word.length;
-      if (!moods.includes(label)) moods.push(label);
-    }
-  return moods;
+  const matches = WORDS.filter(({ word }) => text.includes(` ${word} `));
+  const longest = Math.max(...matches.map(({ word }) => word.length));
+  return [...new Set(matches.filter(({ word }) => word.length === longest).map(({ label }) => label))];
 }
 
 function theme(l: Listening, kind: Kind, name: string, artists: string[], from = l): Theme[] {

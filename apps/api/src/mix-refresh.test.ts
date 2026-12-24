@@ -4,6 +4,7 @@ import { openLibraryDb } from "./db";
 import { recordPlay } from "./history";
 import { localTime } from "./local-time";
 import { MixRefresh } from "./mix-refresh";
+import { changeSong } from "./prefs";
 import { createIndexTables } from "./search-index";
 
 const HOUR = 3_600_000;
@@ -50,6 +51,7 @@ function setup(artists = 12, playlists: Partial<FakePlaylist>[] = []) {
   }));
   const writes: string[] = [];
   const failing = new Set<string>();
+  const during: { write?: () => void } = {};
   let made = 0;
   const navidrome = Bun.serve({
     port: 0,
@@ -61,6 +63,7 @@ function setup(artists = 12, playlists: Partial<FakePlaylist>[] = []) {
       if (failing.has("all") || failing.has(call)) return new Response("down", { status: 500 });
       if (call === "getStarred2") return ok({ starred2: {} });
       if (call === "getPlaylists") return ok({ playlists: { playlist: lists.map(({ songs: _, ...rest }) => rest) } });
+      during.write?.();
       writes.push(`${call} ${get("playlistId") ?? get("id") ?? get("name")}`);
       const existing = lists.find((item) => item.id === (get("playlistId") ?? get("id")));
       if (call === "createPlaylist") {
@@ -86,7 +89,7 @@ function setup(artists = 12, playlists: Partial<FakePlaylist>[] = []) {
   });
   db.run("insert into meta (key, value) values ('mixes-zone:s:demo', 'Europe/Paris')");
   const named = (name: string) => lists.filter((item) => item.name === name);
-  return { db, refresh, lists, writes, failing, signedIn, named };
+  return { db, refresh, lists, writes, failing, during, signedIn, named };
 }
 
 test("local time follows the zone and its summer time", () => {
@@ -182,4 +185,22 @@ test("mixes from before are taken over, the newest of two, and nothing unsigned 
   expect(
     lists.filter((item) => item.id.startsWith("unused")).every((item) => item.name !== "gone mix" && item.name !== "gone too mix"),
   ).toBe(true);
+});
+
+test("a song marked never while the playlists are written leaves them at the next look", async () => {
+  const { db, refresh, lists, during } = setup();
+  const never = { id: "" };
+  during.write = () => {
+    never.id ||= (db.query("select json_extract(keys, '$[0]') as key from mix_days where id = 'daily-6'").get() as { key: string }).key
+      .split("\u0000")[1]
+      ?.replace("song ", "")
+      .replace(" ", "-") as string;
+    changeSong(db, "s:Demo", never.id, { never: true });
+  };
+  await refresh.tick(NOW);
+  const holding = () => lists.filter((item) => item.songs.includes(never.id)).length;
+  expect(holding()).toBeGreaterThan(0);
+  during.write = undefined;
+  await refresh.tick(NOW);
+  expect(holding()).toBe(0);
 });

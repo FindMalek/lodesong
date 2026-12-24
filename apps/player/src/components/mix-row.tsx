@@ -18,6 +18,7 @@ import type { Playlist, Song } from "@/lib/types";
 
 type Mix = SavedMix & { songs: Song[] };
 
+const REFRESH_MS = 5 * 60_000;
 const SEEN_KEY = "keep-player:mixes-seen";
 
 function hadMixes(): boolean {
@@ -57,8 +58,9 @@ export function MixRow() {
   const mixes = useQuery(
     rpc.mixes.queryOptions({
       input: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
-      staleTime: (query) => (query.state.data?.mixes.length ? 5 * 60_000 : 0),
+      staleTime: (query) => (query.state.data?.mixes.length ? REFRESH_MS : 0),
       refetchOnWindowFocus: true,
+      refetchInterval: REFRESH_MS,
       placeholderData: (previous) => previous,
     }),
   );

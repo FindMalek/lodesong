@@ -124,16 +124,17 @@ export class MixRefresh {
       artistsWithReleases(db, account, now),
       likedIds(starred.starred2),
     );
+    // Taken before the slow part: a change while the playlists are written must not count as in them.
+    const made = stamp();
     if (!mixes.length) return false;
     if (!(await savePlaylists(db, upstream, login, key, mixes, artistsOf(db, server), now)))
       return this.trouble(key, "navidrome didn't save every mix");
     this.troubled.delete(key);
-    this.write(`mixes-made:${key}`, stamp());
+    this.write(`mixes-made:${key}`, made);
     genres?.report(server, null);
     return true;
   }
 
-  /** Said once, not every five minutes. */
   private trouble(key: string, reason: string): false {
     if (!this.troubled.has(key)) console.warn(`mixes: ${reason}`);
     this.troubled.add(key);
