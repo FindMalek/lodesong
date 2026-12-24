@@ -43,7 +43,7 @@ async function waitForMixes(page: Page, base: string): Promise<void> {
     const names: string[] | undefined = (await api(page, "/rest/getPlaylists?f=json"))["subsonic-response"].playlists?.playlist?.map(
       (playlist: { name: string }) => playlist.name,
     );
-    if (REQUIRED.every((name) => names?.includes(name))) return;
+    if (REQUIRED.every((name) => names?.some((item) => item === name || item.startsWith(`${name} · `)))) return;
   }
   throw new Error(`mixes never appeared: ${REQUIRED.join(", ")}`);
 }

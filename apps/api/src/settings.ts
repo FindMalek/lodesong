@@ -100,7 +100,7 @@ const SETTINGS = [
     name: "MUSICBRAINZ_URL",
     fallback: "https://musicbrainz.org",
     description:
-      "Where new releases by the artists you follow are looked up, once a week (artist names only, one request a second). Empty turns the new releases row off.",
+      "Where new releases by the artists you follow are looked up, once a week (artist names only, one request a second), and the genres of artists whose files have none, for the mixes by genre and mood. Empty turns both off.",
   },
   {
     name: "RELEASES_AUTO_GET",

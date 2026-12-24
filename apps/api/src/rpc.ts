@@ -17,7 +17,7 @@ import { markShown } from "./fresh-finds";
 import { type UpdateCheck, VERSION } from "./health";
 import { readPlays, recordPlay } from "./history";
 import { likesKey } from "./likes";
-import { isZone, localTime, serverZone } from "./local-time";
+import { localTime, serverZone, zoneNamed } from "./local-time";
 import type { LyricsService } from "./lyrics";
 import type { MixRefresh } from "./mix-refresh";
 import { type Mix, madeForYou, mixesVersion, playsVersion, slotOf } from "./mixes";
@@ -165,7 +165,7 @@ export function createRpc({
     },
     mixes: signedIn.mixes.handler(async ({ context, input }) => {
       const { session, account } = context;
-      const zone = input.zone && isZone(input.zone) ? input.zone : serverZone();
+      const zone = zoneNamed(input.zone ?? "") ?? serverZone();
       const { day, hour } = localTime(zone, Date.now());
       // A page left open since before the server saved the mixes sends no zone, and would save them itself, over people's own playlists.
       if (context.browser && !input.zone) return { day, mixes: [] };

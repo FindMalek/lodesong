@@ -43,16 +43,18 @@ export function createMadeTables(db: Database): void {
 }
 
 /** What lodesong wrote as the comment before it signed its playlists. */
-const OLD_COMMENTS: Record<string, RegExp> = {
-  "discover weekly": /^songs you own and never played, picked for you every friday$/,
-  "release radar": /^new from artists you follow: /,
-  "on this day": /^what you played around /,
-  daylist: /^(sun|mon|tues|wednes|thurs|fri|satur)day (morning|afternoon|evening|night): /,
-  [FRESH_FINDS]: /^new to your library/,
-  "focus mix": /^steady and unobtrusive, for getting things done$/,
-  "late night mix": /^slow and close, for after dark$/,
-  "energy mix": /^loud and quick, to get you moving$/,
-};
+const OLD_COMMENTS = new Map(
+  Object.entries({
+    "discover weekly": /^songs you own and never played, picked for you every friday$/,
+    "release radar": /^new from artists you follow: /,
+    "on this day": /^what you played around /,
+    daylist: /^(sun|mon|tues|wednes|thurs|fri|satur)day (morning|afternoon|evening|night): /,
+    [FRESH_FINDS]: /^new to your library/,
+    "focus mix": /^steady and unobtrusive, for getting things done$/,
+    "late night mix": /^slow and close, for after dark$/,
+    "energy mix": /^loud and quick, to get you moving$/,
+  }),
+);
 const FIXED = new Set(["discover weekly", "release radar", "on this day", FRESH_FINDS]);
 
 /** Which of the mixes a playlist's name stands for; themes change name every day and share one answer. */
@@ -67,7 +69,7 @@ function onlyNames(text: string, names: string[]): boolean {
 
 function madeBefore(playlist: Listed, artists: string[]): boolean {
   const comment = playlist.comment ?? "";
-  return DAILY_MIX.test(playlist.name) ? onlyNames(comment, artists) : Boolean(OLD_COMMENTS[playlist.name]?.test(comment));
+  return DAILY_MIX.test(playlist.name) ? onlyNames(comment, artists) : Boolean(OLD_COMMENTS.get(playlist.name)?.test(comment));
 }
 
 const touched = (playlist: Listed) => Date.parse(playlist.changed ?? "") || 0;

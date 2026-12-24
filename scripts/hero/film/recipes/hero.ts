@@ -114,13 +114,13 @@ export const HERO: Recipe[] = [
     shot: "S6",
     steps: [
       { go: "/", ready: "text=made for you" },
-      { wait: 'role=link[name="daylist"]' },
+      { wait: "role=link[name=/^daylist/]" },
       {
         shot: "home",
         boxes: Object.fromEntries(
           ["daily mix 1", "daily mix 2", "daily mix 3", "daily mix 4", "daily mix 5", "discover weekly", "daylist"].map((name) => [
             name,
-            `main >> role=link[name="${name}"]`,
+            name === "daylist" ? "main >> role=link[name=/^daylist/]" : `main >> role=link[name="${name}"]`,
           ]),
         ),
       },

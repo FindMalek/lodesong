@@ -6,18 +6,18 @@ function clock(zone: string): Intl.DateTimeFormat {
   const known = clocks.get(zone);
   if (known) return known;
   const made = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, dateStyle: "short", timeStyle: "medium" });
-  clocks.set(zone, made);
+  // By its real name: a zone can be spelled in thousands of ways.
+  clocks.set(made.resolvedOptions().timeZone, made);
   return made;
 }
 
 export const serverZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-export function isZone(zone: string): boolean {
+export function zoneNamed(name: string): string | null {
   try {
-    clock(zone);
-    return true;
+    return clock(name).resolvedOptions().timeZone;
   } catch {
-    return false;
+    return null;
   }
 }
 

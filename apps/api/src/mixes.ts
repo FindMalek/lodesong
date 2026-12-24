@@ -34,6 +34,7 @@ const DAYLIST_GENRE_ARTISTS = 10;
 const DAYLIST_GENRES = 8;
 const DAYLIST_GENRE_RESTS = 2;
 const SAME_WEEKDAY = 3;
+const SETTLED_PLAYS = 150;
 const DAYLIST_MOODS = new Set(["melancholy", "chill", "happy"]);
 const RADAR_DAYS = 30;
 const RADAR_SIZE = 40;
@@ -503,7 +504,7 @@ function freshFinds(db: Database, fresh: Listening["fresh"]): Mix | null {
     name: FRESH_FINDS,
     description: paused
       ? `new to your library. nothing leaves for now: ${paused}`
-      : "new to your library for a week. like a song or add it to a playlist to keep it",
+      : "new to your library. like a song or add it to a playlist to keep it, the others leave a week after lodesong first showed them",
     songs: fresh.map((find) => find.song),
   };
 }
@@ -638,14 +639,18 @@ function daylist(
   today: Mix[],
 ): Mix | null {
   const weekday = weekdayOf(day);
-  const counts = new Map<string, number>();
+  const atThisTime = new Map<string, number>();
+  const anytime = new Map<string, number>();
   for (const play of l.plays) {
     if (!play.song.artist) continue;
     const artist = normalize(play.song.artist);
     const local = localTime(zone, play.started);
-    if (slotOf(local.hour) !== slot || !l.byArtist.has(artist)) continue;
-    counts.set(artist, (counts.get(artist) ?? 0) + (weekdayOf(eveningOf(local)) === weekday ? SAME_WEEKDAY : 1));
+    if (!l.byArtist.has(artist)) continue;
+    const weight = weekdayOf(eveningOf(local)) === weekday ? SAME_WEEKDAY : 1;
+    anytime.set(artist, (anytime.get(artist) ?? 0) + weight);
+    if (slotOf(local.hour) === slot) atThisTime.set(artist, (atThisTime.get(artist) ?? 0) + weight);
   }
+  const counts = atThisTime.size ? atThisTime : anytime;
   const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([artist]) => artist);
   if (!ranked.length) return null;
   const random = seeded(`${account}:${day}:${slot}`);
@@ -701,8 +706,8 @@ export function madeForYou(
   syncAutoFollows(db, account, now);
   const today = daily(db, l, account, day, liked !== null);
   const themes = themesOf(l);
-  // Until there are six daily mixes every play still changes a lot, so the rest is made again each time.
-  const settled = liked !== null && today.length === MIXES;
+  // With few plays every new one still changes a lot, so the rest is made again each time.
+  const settled = liked !== null && (today.length === MIXES || l.plays.length >= SETTLED_PLAYS);
   const friday = lastFriday(day);
   const slot = slotOf(hour);
   const night = eveningOf({ day, hour });

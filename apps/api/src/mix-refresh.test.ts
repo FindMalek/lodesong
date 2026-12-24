@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { isOurs, signed } from "@lodesong/shared/made-mixes";
 import { openLibraryDb } from "./db";
 import { recordPlay } from "./history";
-import { localTime } from "./local-time";
+import { localTime, zoneNamed } from "./local-time";
 import { MixRefresh } from "./mix-refresh";
 import { changeSong } from "./prefs";
 import { createIndexTables } from "./search-index";
@@ -20,6 +20,7 @@ interface FakePlaylist {
   created: string;
   changed: string;
   readonly?: boolean;
+  validUntil?: string;
   songs: string[];
 }
 
@@ -162,6 +163,8 @@ test("mixes from before are taken over, the newest of two, and nothing unsigned 
     { id: "own-finds", name: "fresh finds", comment: "from the market" },
     { id: "own-weekly", name: "night drive · weekly", comment: "neon and slow" },
     { id: "older", name: "daily mix 1", comment: "Artist 1, Artist 2", changed: new Date(NOW - 40 * DAY_MS).toISOString() },
+    { id: "odd", name: "constructor", comment: "x" },
+    { id: "smart-2", name: "daily mix 6", validUntil: "2027-01-01T00:00:00Z", comment: signed("Artist 5", "daily mix 6") },
     { id: "renamed", name: "keep this", comment: signed("Artist 3", "daily mix 3") },
     { id: "someone", name: "daily mix 4", owner: "other", comment: signed("Artist 4", "daily mix 4") },
     { id: "smart", name: "daily mix 5", readonly: true, comment: signed("Artist 5", "daily mix 5") },
@@ -203,4 +206,43 @@ test("a song marked never while the playlists are written leaves them at the nex
   during.write = undefined;
   await refresh.tick(NOW);
   expect(holding()).toBe(0);
+});
+
+test("a zone has one name however it is spelled, and an unknown one has none", () => {
+  expect(zoneNamed("eUrOpE/pArIs")).toBe("Europe/Paris");
+  expect(zoneNamed("Not/AZone")).toBeNull();
+  expect(zoneNamed("")).toBeNull();
+});
+
+test("a mix a person renamed is theirs, and gets a successor", async () => {
+  const { refresh, writes, named } = setup();
+  await refresh.tick(NOW);
+  const mine = named("daily mix 1")[0] as FakePlaylist;
+  Object.assign(mine, { name: "for the road", songs: ["mine"] });
+  writes.length = 0;
+  await refresh.tick(NOW + DAY_MS);
+  expect(writes.filter((write) => write.endsWith(` ${mine.id}`))).toEqual([]);
+  expect(named("daily mix 1")).toHaveLength(1);
+});
+
+test("the daylist turns with the part of the day, in the zone home was last opened in", async () => {
+  const { refresh, lists } = setup();
+  const daylist = () => lists.find((item) => item.name.startsWith("daylist"));
+  await refresh.tick(NOW);
+  const first = structuredClone(daylist());
+  expect(first?.name).toEndWith(" morning");
+  await refresh.tick(NOW + 5 * HOUR);
+  expect(daylist()?.name).toEndWith(" afternoon");
+  await refresh.row("s:demo", "Asia/Tokyo", NOW + 5 * HOUR);
+  expect(daylist()?.name).toEndWith(" evening");
+  expect(daylist()?.id).toBe(first?.id as string);
+});
+
+test("an index that is empty for a moment removes nothing", async () => {
+  const { db, refresh, lists } = setup();
+  await refresh.tick(NOW);
+  const count = lists.length;
+  db.run("delete from idx_items");
+  await refresh.tick(NOW + DAY_MS);
+  expect(lists).toHaveLength(count);
 });

@@ -3,7 +3,7 @@ import { accountName } from "./account-name";
 import type { ArtistGenres } from "./artist-genres";
 import type { Upstream } from "./config";
 import { likedIds } from "./likes";
-import { isZone, localTime, serverZone } from "./local-time";
+import { localTime, serverZone, zoneNamed } from "./local-time";
 import { createMadeTables, type SavedMix, savedMixes, savePlaylists } from "./mix-playlists";
 import { artistsOf, createMixTables, isSettled, madeForYou, mixesVersion, playsVersion, slotOf } from "./mixes";
 import { artistsWithReleases, releasesVersion } from "./releases";
@@ -60,7 +60,8 @@ export class MixRefresh {
   /** The row for home, exactly as saved to Navidrome. Empty when nothing could be saved yet. */
   async row(account: string, zone: string | undefined, now = Date.now()): Promise<SavedMix[]> {
     const key = keyFor(account);
-    if (zone && isZone(zone)) this.write(`mixes-zone:${key}`, zone);
+    const known = zoneNamed(zone ?? "");
+    if (known) this.write(`mixes-zone:${key}`, known);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, ROW_WAIT_MS);

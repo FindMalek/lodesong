@@ -69,7 +69,11 @@ function theme(l: Listening, kind: Kind, name: string, artists: string[], from =
 export function themesOf(l: Listening): Theme[] {
   const genres = new Map<string, string[]>();
   const moods = new Map<string, string[]>();
-  const add = (map: Map<string, string[]>, name: string, artist: string) => map.set(name, [...(map.get(name) ?? []), artist]);
+  const add = (map: Map<string, string[]>, name: string, artist: string) => {
+    const artists = map.get(name);
+    if (artists) artists.push(artist);
+    else map.set(name, [artist]);
+  };
   for (const artist of l.byArtist.keys()) {
     // A slash would make a folder of the playlist's name.
     const names = new Set([...(l.genres.get(artist) ?? [])].map((genre) => genre.replace(/\s*\/\s*/g, " ").trim()));

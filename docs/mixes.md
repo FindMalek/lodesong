@@ -19,7 +19,7 @@ day or your part of the day turns, whether lodesong is open or not ([how](#kept-
 All but fresh finds need some listening history first (a few days of plays). A card opens its playlist; the play button on a card
 starts it. Plays are matched to the library by artist and title, so a tagger moving files doesn't lose your history. A song that exists under two ids counts once (the newest copy), and "never play" on one of them covers both.
 
-Until there are six daily mixes, every play still changes the row. From then on it stays the same until the next turn, so home and your playlists always match.
+While you have few plays, every new one still changes the row. From then on it stays the same until the next turn, so home and your playlists always match.
 Songs marked "never in shuffle or radio" are left out. A song marked never leaves today's mixes at once and the gap stays until tomorrow's.
 
 ### Kept up to date by the server

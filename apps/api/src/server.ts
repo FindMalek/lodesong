@@ -120,9 +120,11 @@ if (config.freshMusic && config.lyterion && !config.publicDemo)
 else freeze(library);
 const followSync = config.lyterion ? new FollowSync(library, config.lyterion, () => sessions.adminAccounts()) : null;
 followSync?.start();
-const mixRefresh = config.publicDemo
-  ? null
-  : new MixRefresh({ db: library, upstreams: config.upstreams, ...listeners, genres: artistGenres });
+// Seeded demos and previews share one Navidrome account and would rename each other's playlists.
+const mixRefresh =
+  config.publicDemo || config.demoSeed
+    ? null
+    : new MixRefresh({ db: library, upstreams: config.upstreams, ...listeners, genres: artistGenres });
 mixRefresh?.start();
 const covers = new CoverCache(join(config.dataDir, "covers"), config.coverCacheMb * 1024 * 1024);
 queueDepth("cover_misses", () => covers.inFlight);
