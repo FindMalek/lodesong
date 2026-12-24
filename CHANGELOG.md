@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/FindMalek/lodesong/compare/v2.2.0...v2.3.0) (2026-12-24)
+
+
+### Features
+
+* **mixes:** fresh finds, new music on trial ([40d6bb0](https://github.com/FindMalek/lodesong/commit/40d6bb02b1b1f9b4d2f4c915addb10ae5ed8f034))
+
 ## [2.2.0](https://github.com/FindMalek/lodesong/compare/v2.1.0...v2.2.0) (2026-12-23)
 
 
