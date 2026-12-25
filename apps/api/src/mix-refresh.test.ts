@@ -5,8 +5,7 @@ import { recordPlay } from "./history";
 import { wantedBy } from "./keepers";
 import { localTime, zoneNamed } from "./local-time";
 import { MixRefresh } from "./mix-refresh";
-import { createPlaylistCoverTable, setPlaylistCover } from "./playlist-covers";
-import { createPlaylistFolderTables } from "./playlist-folders";
+import { setPlaylistCover } from "./playlist-covers";
 import { changeSong } from "./prefs";
 import { createIndexTables } from "./search-index";
 
@@ -403,8 +402,6 @@ test("a half-made playlist keeps no song", async () => {
 
 test("removing a mix clears its folder and cover, however the login was typed", async () => {
   const { db, refresh, lists } = setup(12, [{ id: "gone", name: "on this day", comment: signed("x", "on this day") }]);
-  createPlaylistFolderTables(db);
-  createPlaylistCoverTable(db);
   for (const account of ["s:Demo", "s:other"]) {
     db.query("insert into playlist_folder_items (account, playlist_id, folder_id) values (?, 'gone', 'f')").run(account);
     setPlaylistCover(db, account, "gone", "dither", null);

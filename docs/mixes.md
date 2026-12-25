@@ -33,7 +33,7 @@ Each of these playlists has a description that ends with its name and "by lodeso
 knows its own: it only ever rewrites and removes playlists that carry it, and ones
 it is still making (called "lodesong is making this …" for a moment). **Rename one, or change its description, and it is yours**: it stays as it is, and
 a new one is made next to it. Songs you add to one without renaming it are gone at the next turn, and a mix you delete
-comes back. After 90 days without a play here the last mixes stay as they are. A mix from an older version is taken over when its name and description are the ones lodesong gave it;
+comes back. After 90 days without a play here the last mixes stay as they are, until a new song lands in fresh finds. A mix from an older version is taken over when its name and description are the ones lodesong gave it;
 any other playlist, whatever its name, is left alone. That includes the "… · weekly" ones, which are no longer made: delete them if you don't want them.
 
 ## New from artists you follow
