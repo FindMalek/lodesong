@@ -6,7 +6,7 @@ import { findsVersion } from "./fresh-finds";
 import { likedIds } from "./likes";
 import { localTime, serverZone, zoneNamed } from "./local-time";
 import { createMadeTables, type SavedMix, savedMixes, savePlaylists } from "./mix-playlists";
-import { artistsOf, createMixTables, isSettled, madeForYou, mixesVersion, playsVersion, slotOf } from "./mixes";
+import { artistsOf, createMixTables, isSettled, madeForYou, mixesVersion, playsVersion, slotOf, WINDOW_DAYS } from "./mixes";
 import { artistsWithReleases, releasesVersion } from "./releases";
 import { type Credentials, subsonic } from "./subsonic";
 import { job } from "./tracing";
@@ -94,7 +94,9 @@ export class MixRefresh {
     const { db, upstreams, credentials, genres } = this.deps;
     const [server, user] = splitAccount(account);
     const upstream = upstreams.find((item) => item.id === server);
-    const played = db.query<{ one: number }, [string]>("select 1 as one from plays where account = ? limit 1").get(account);
+    const played = db
+      .query<{ last: number | null }, [string]>("select max(started) as last from plays where account = ?")
+      .get(account)?.last;
     if (!upstream || (!played && !findsVersion(db, account))) return false;
     const zone = this.read(`mixes-zone:${key}`) ?? serverZone();
     const { day, hour } = localTime(zone, now);
@@ -124,7 +126,8 @@ export class MixRefresh {
     // Taken before the slow part: a change while the playlists are written must not count as in them.
     const made = stamp();
     const artists = artistsOf(db, server);
-    if (!artists.length) return false;
+    const away = played && played < now - WINDOW_DAYS * 86_400_000;
+    if (!artists.length || (!mixes.length && away)) return false;
     if (!(await savePlaylists(db, upstream, login, key, mixes, artists))) return this.trouble(key, "navidrome didn't save every mix");
     this.troubled.delete(key);
     this.write(`mixes-made:${key}`, made);

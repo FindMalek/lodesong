@@ -13,7 +13,7 @@ import { genresOf, type StatsSong as Song } from "./stats";
 import { moodsOf, type Theme, themeMixes, themesOf } from "./theme-mixes";
 
 const DAY = 86_400_000;
-const WINDOW_DAYS = 90;
+export const WINDOW_DAYS = 90;
 const MIXES = 6;
 const PER_MIX = 50;
 const MIN_PLAYS = 5;

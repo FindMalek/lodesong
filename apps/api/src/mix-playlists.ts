@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { isOurs, isPending, pendingName, signed } from "@lodesong/shared/made-mixes";
-import { accountName } from "./account-name";
+import { accountName, splitAccount } from "./account-name";
 import type { Upstream } from "./config";
 import { DAILY_MIX, FRESH_FINDS } from "./made-for-you";
 import type { Mix } from "./mixes";
@@ -103,7 +103,7 @@ function claim(mixes: Mix[], rows: Map<string, Row>, mine: Listed[], artists: st
   return claimed;
 }
 
-/** An unsigned playlist is never removed, and only written over when its name and comment are both what lodesong used to write. */
+/** Only signed or half-made playlists are removed; an unsigned one is written over only if its name and comment are what lodesong used to write. */
 export async function savePlaylists(
   db: Database,
   upstream: Upstream,
@@ -178,12 +178,19 @@ export async function savePlaylists(
     db.query("update made_mixes set place = ? where account = ? and id = ?").run(place, key, mix.id);
   }
   if (!complete) return false;
+  const spellings = db.query<{ account: string }, [string, string]>(
+    "select account from playlist_folder_items where playlist_id = ? union select account from playlist_covers where playlist_id = ?",
+  );
   const used = new Set([...claimed.values()].map((playlist) => playlist.id));
   for (const playlist of mine) {
     if (used.has(playlist.id) || !(isOurs(playlist) || isPending(playlist.name))) continue;
     if ((await untouched(playlist)) && (await subsonic(upstream, credentials, "deletePlaylist", { id: playlist.id }))) {
-      forgetPlaylist(db, key, playlist.id);
-      removePlaylistCover(db, key, playlist.id);
+      for (const account of spellings.all(playlist.id, playlist.id).map((row) => row.account)) {
+        const [server, user] = splitAccount(account);
+        if (`${server}:${accountName(user)}` !== key) continue;
+        forgetPlaylist(db, account, playlist.id);
+        removePlaylistCover(db, account, playlist.id);
+      }
     } else complete = false;
   }
   const wanted = new Set(mixes.map((mix) => mix.id));

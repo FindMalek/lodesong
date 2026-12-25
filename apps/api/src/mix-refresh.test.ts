@@ -1,9 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { isOurs, signed } from "@lodesong/shared/made-mixes";
+import { isOurs, pendingName, signed } from "@lodesong/shared/made-mixes";
 import { openLibraryDb } from "./db";
 import { recordPlay } from "./history";
+import { wantedBy } from "./keepers";
 import { localTime, zoneNamed } from "./local-time";
 import { MixRefresh } from "./mix-refresh";
+import { createPlaylistCoverTable, setPlaylistCover } from "./playlist-covers";
+import { createPlaylistFolderTables } from "./playlist-folders";
 import { changeSong } from "./prefs";
 import { createIndexTables } from "./search-index";
 
@@ -338,4 +341,84 @@ test("plays under a spelling that is signed out still count, and one with an imp
   recordPlay(db, "s:DEMO", "", { song, started: 8_640_000_000_000_001, listened: 200, finished: true });
   await refresh.tick(NOW);
   expect(lists.some((item) => item.name === "daily mix 1")).toBe(true);
+});
+
+test("a mix renamed just before it would be removed stays", async () => {
+  const { refresh, lists, during } = setup();
+  await refresh.tick(NOW);
+  const dropped = { ...(lists[0] as FakePlaylist), id: "dropped", name: "old mix", comment: signed("x", "old mix"), songs: ["mine"] };
+  lists.push(dropped);
+  during.list = () => {
+    dropped.name = "keep me";
+  };
+  await refresh.tick(NOW + DAY_MS);
+  expect(lists.find((item) => item.id === "dropped")).toMatchObject({ name: "keep me", songs: ["mine"] });
+});
+
+test("a half-made playlist whose mix is gone is removed", async () => {
+  const { db, refresh, lists, failing } = setup();
+  await refresh.tick(NOW);
+  db.run(
+    `insert into fetched_songs (key, account, artist, title, near, input, song_id, state, landed, checked)
+     values ('x', 's:Demo', '', '', 'artist 0', '', '0-29', 'trial', 1, ${NOW})`,
+  );
+  failing.add("updatePlaylist");
+  await refresh.tick(NOW + HOUR);
+  expect(lists.filter((item) => item.name.startsWith("lodesong is making this")).length).toBeGreaterThan(0);
+  failing.clear();
+  db.run("update fetched_songs set state = 'kept'");
+  await refresh.tick(NOW + HOUR);
+  await refresh.tick(NOW + HOUR);
+  expect(lists.filter((item) => item.name.startsWith("lodesong is making this"))).toEqual([]);
+});
+
+test("a half-made playlist a person renamed is theirs", async () => {
+  const { refresh, lists, failing } = setup();
+  failing.add("updatePlaylist");
+  await refresh.tick(NOW);
+  failing.clear();
+  const half = lists[0] as FakePlaylist;
+  Object.assign(half, { name: "my keepers", songs: ["mine"] });
+  await refresh.tick(NOW);
+  expect(lists.find((item) => item.id === half.id)).toMatchObject({ name: "my keepers", songs: ["mine"] });
+});
+
+test("a half-made playlist keeps no song", async () => {
+  const navidrome = Bun.serve({
+    port: 0,
+    fetch: (request) => {
+      const call = new URL(request.url).pathname.replace("/rest/", "");
+      const ok = (body: object = {}) => Response.json({ "subsonic-response": { status: "ok", ...body } });
+      if (call === "getStarred2") return ok({ starred2: {} });
+      if (call === "getPlaylists") return ok({ playlists: { playlist: [{ id: "p", name: pendingName() }] } });
+      if (call === "getSong") return ok({ song: { id: "x" } });
+      if (call === "getPlaylist") return ok({ playlist: { entry: [{ id: "x" }] } });
+      return ok();
+    },
+  });
+  const verdict = await wantedBy({ id: "s", url: `http://127.0.0.1:${navidrome.port}` }, { user: "u", token: "t", salt: "s" }, ["x"]);
+  navidrome.stop(true);
+  expect(verdict.wanted.has("x")).toBe(false);
+});
+
+test("removing a mix clears its folder and cover, however the login was typed", async () => {
+  const { db, refresh, lists } = setup(12, [{ id: "gone", name: "on this day", comment: signed("x", "on this day") }]);
+  createPlaylistFolderTables(db);
+  createPlaylistCoverTable(db);
+  for (const account of ["s:Demo", "s:other"]) {
+    db.query("insert into playlist_folder_items (account, playlist_id, folder_id) values (?, 'gone', 'f')").run(account);
+    setPlaylistCover(db, account, "gone", "dither", null);
+  }
+  await refresh.tick(NOW);
+  const left = (table: string) => db.query<{ account: string }, []>(`select account from ${table} where playlist_id = 'gone'`).all();
+  expect(lists.some((item) => item.id === "gone")).toBe(false);
+  expect([left("playlist_folder_items"), left("playlist_covers")]).toEqual([[{ account: "s:other" }], [{ account: "s:other" }]]);
+});
+
+test("someone who hasn't played for months keeps their last mixes", async () => {
+  const { refresh, lists } = setup();
+  await refresh.tick(NOW);
+  const saved = structuredClone(lists);
+  await refresh.tick(NOW + 150 * DAY_MS);
+  expect(lists).toEqual(saved);
 });
