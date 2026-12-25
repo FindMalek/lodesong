@@ -54,7 +54,7 @@ function setup(artists = 12, playlists: Partial<FakePlaylist>[] = []) {
   }));
   const writes: string[] = [];
   const failing = new Set<string>();
-  const during: { write?: () => void; list?: () => void } = {};
+  const during: { write?: () => void; list?: () => void; read?: () => void } = {};
   let made = 0;
   const navidrome = Bun.serve({
     port: 0,
@@ -70,6 +70,7 @@ function setup(artists = 12, playlists: Partial<FakePlaylist>[] = []) {
         during.list?.();
         return ok({ playlists: { playlist: listed } });
       }
+      if (call === "getPlaylist") during.read?.();
       if (call === "getPlaylist") return ok({ playlist: lists.find((item) => item.id === get("id")) });
       during.write?.();
       writes.push(`${call} ${get("playlistId") ?? get("id") ?? get("name")}`);
@@ -309,7 +310,9 @@ test("home plays the songs navidrome has when only half of a save got through", 
   const { refresh, lists, failing } = setup();
   await refresh.tick(NOW);
   failing.add("updatePlaylist");
-  for (const mix of await refresh.row("s:demo", undefined, NOW + DAY_MS))
+  const row = await refresh.row("s:demo", undefined, NOW + DAY_MS);
+  expect(row.length).toBeGreaterThan(5);
+  for (const mix of row)
     expect(lists.find((item) => item.id === mix.playlist)).toMatchObject({ name: mix.name, songs: mix.songs.map((song) => song.id) });
 });
 
@@ -418,4 +421,47 @@ test("someone who hasn't played for months keeps their last mixes", async () => 
   const saved = structuredClone(lists);
   await refresh.tick(NOW + 150 * DAY_MS);
   expect(lists).toEqual(saved);
+});
+
+test("a playlist renamed right after its songs were replaced keeps the new name", async () => {
+  const { refresh, lists, during } = setup();
+  await refresh.tick(NOW);
+  const mine = lists.find((item) => item.name === "daily mix 1") as FakePlaylist;
+  const before = mine.songs;
+  during.read = () => {
+    if (mine.songs !== before) mine.name = "road trip";
+  };
+  await refresh.tick(NOW + DAY_MS);
+  await refresh.tick(NOW + DAY_MS);
+  expect(mine.name).toBe("road trip");
+});
+
+test("a half-made playlist a person described is theirs", async () => {
+  const { refresh, lists, failing } = setup();
+  failing.add("updatePlaylist");
+  await refresh.tick(NOW);
+  failing.clear();
+  const half = lists[0] as FakePlaylist;
+  Object.assign(half, { comment: "for the car", songs: ["mine"] });
+  await refresh.tick(NOW);
+  expect(lists.find((item) => item.id === half.id)).toMatchObject({ comment: "for the car", songs: ["mine"] });
+});
+
+test("never counts under any spelling of the login", async () => {
+  const { db, refresh, lists } = setup();
+  await refresh.tick(NOW);
+  const id = lists.find((item) => item.name === "daily mix 1")?.songs[0] as string;
+  changeSong(db, "s:demo", id, { never: true });
+  await refresh.tick(NOW);
+  expect(lists.some((item) => item.songs.includes(id))).toBe(false);
+});
+
+test("a long description made of artist names is turned down quickly", async () => {
+  const { db, refresh, lists } = setup(12, [{ id: "own", name: "daily mix 1", comment: `${"a, ".repeat(60)}end` }]);
+  const add = db.query(
+    "insert into idx_items (server, kind, id, folder, name, norm, plays, data, generation) values ('s', 'song', ?, '1', 'n', 'n', 0, ?, 1)",
+  );
+  for (const artist of ["a", "a, a"]) add.run(artist, JSON.stringify({ id: artist, artist, title: artist }));
+  await refresh.tick(NOW);
+  expect(lists.find((item) => item.id === "own")?.songs).toEqual(["mine"]);
 });

@@ -6,3 +6,8 @@ export const splitAccount = (account: string): [string, string] => {
   const at = account.indexOf(":");
   return [account.slice(0, at), account.slice(at + 1)];
 };
+
+export const accountKey = (account: string): string => {
+  const [server, user] = splitAccount(account);
+  return `${server}:${accountName(user)}`;
+};

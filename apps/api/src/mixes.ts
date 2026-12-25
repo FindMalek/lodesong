@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { normalize } from "@lodesong/shared/normalize";
+import { accountKey } from "./account-name";
 import { type Features, featuresFor } from "./audiomuse";
 import { createFindTables, findsVersion, markMixed, pausedReason, trials } from "./fresh-finds";
 import { localTime } from "./local-time";
@@ -7,7 +8,6 @@ import { FRESH_FINDS } from "./made-for-you";
 import { discoveryLane, FAMILIAR_WINDOW_DAYS, familiarShare, LEAST_FAMILIAR } from "./mix-discovery";
 import { ARTIST_CAP, artistFamilies, closest, type Family, roundRobin, sample, todaysArtists } from "./mix-pool";
 import { rankByTaste, type Signal } from "./mix-scoring";
-import { readPrefs } from "./prefs";
 import { listFollows, syncAutoFollows } from "./releases";
 import { genresOf, type StatsSong as Song } from "./stats";
 import { moodsOf, type Theme, themeMixes, themesOf } from "./theme-mixes";
@@ -207,8 +207,10 @@ export function listening(db: Database, server: string, account: string, now: nu
 
 const neverIds = (db: Database, account: string): Set<string> =>
   new Set(
-    readPrefs(db, account)
-      .songs.filter((pref) => pref.never)
+    db
+      .query<{ account: string; id: string }, []>("select account, song_id as id from song_prefs where never = 1 order by song_id")
+      .all()
+      .filter((pref) => accountKey(pref.account) === accountKey(account))
       .map((pref) => pref.id),
   );
 
@@ -746,13 +748,11 @@ export function mixesVersion(db: Database, server: string, account: string): str
       return "";
     }
   })();
-  const never = db
-    .query<{ ids: string | null }, [string]>("select group_concat(song_id) as ids from song_prefs where account = ? and never = 1")
-    .get(account)?.ids;
+  const never = [...neverIds(db, account)].join(",");
   const follows = listFollows(db, account)
     .map((follow) => follow.name)
     .join(",");
-  return Bun.hash(`${synced}:${never ?? ""}:${follows}:${findsVersion(db, account)}:${pausedReason(db) ?? ""}`).toString(36);
+  return Bun.hash(`${synced}:${never}:${follows}:${findsVersion(db, account)}:${pausedReason(db) ?? ""}`).toString(36);
 }
 
 export function dailyMixes(

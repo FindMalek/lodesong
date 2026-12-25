@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { isOurs, isPending, pendingName, signed } from "@lodesong/shared/made-mixes";
-import { accountName, splitAccount } from "./account-name";
+import { accountKey, accountName } from "./account-name";
 import type { Upstream } from "./config";
 import { DAILY_MIX, FRESH_FINDS } from "./made-for-you";
 import type { Mix } from "./mixes";
@@ -64,8 +64,10 @@ function kindOf(name: string): string {
   return FIXED.has(name) || DAILY_MIX.test(name) ? name : "theme";
 }
 
-function onlyNames(text: string, names: string[]): boolean {
-  return names.some((name) => text === name || (text.startsWith(`${name}, `) && onlyNames(text.slice(name.length + 2), names)));
+function onlyNames(text: string, names: string[], most = 3): boolean {
+  return names.some(
+    (name) => text === name || (most > 1 && text.startsWith(`${name}, `) && onlyNames(text.slice(name.length + 2), names, most - 1)),
+  );
 }
 
 function madeBefore(playlist: Listed, artists: string[]): boolean {
@@ -90,7 +92,7 @@ function claim(mixes: Mix[], rows: Map<string, Row>, mine: Listed[], artists: st
     else if (row?.pending)
       take(
         mix,
-        [...free.values()].find((playlist) => playlist.name === row.pending),
+        [...free.values()].find((playlist) => playlist.name === row.pending && isPending(playlist)),
       );
   }
   for (const mix of mixes) {
@@ -162,7 +164,10 @@ export async function savePlaylists(
         mix.id,
       );
       const comment = signed(mix.description, mix.name);
-      if (!(await subsonic(upstream, credentials, "updatePlaylist", { playlistId: id, name: mix.name, comment }))) {
+      if (
+        !(await untouched(playlist ?? { id, name: pending })) ||
+        !(await subsonic(upstream, credentials, "updatePlaylist", { playlistId: id, name: mix.name, comment }))
+      ) {
         complete = false;
         continue;
       }
@@ -183,11 +188,10 @@ export async function savePlaylists(
   );
   const used = new Set([...claimed.values()].map((playlist) => playlist.id));
   for (const playlist of mine) {
-    if (used.has(playlist.id) || !(isOurs(playlist) || isPending(playlist.name))) continue;
+    if (used.has(playlist.id) || !(isOurs(playlist) || isPending(playlist))) continue;
     if ((await untouched(playlist)) && (await subsonic(upstream, credentials, "deletePlaylist", { id: playlist.id }))) {
       for (const account of spellings.all(playlist.id, playlist.id).map((row) => row.account)) {
-        const [server, user] = splitAccount(account);
-        if (`${server}:${accountName(user)}` !== key) continue;
+        if (accountKey(account) !== key) continue;
         forgetPlaylist(db, account, playlist.id);
         removePlaylistCover(db, account, playlist.id);
       }

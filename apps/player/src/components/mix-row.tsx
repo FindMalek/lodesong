@@ -44,7 +44,7 @@ function listNew(mixes: Mix[]): void {
       const id = mix.playlist as string;
       const known = byId.get(id);
       listed.add(`${id}:${mix.name}`);
-      if (known && !isOurs(known) && !isPending(known.name)) continue;
+      if (known && !isOurs(known) && !isPending(known)) continue;
       byId.set(id, {
         ...(known ?? { id, owner: getUser() ?? undefined }),
         name: mix.name,

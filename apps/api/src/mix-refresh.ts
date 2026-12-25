@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { accountName, splitAccount } from "./account-name";
+import { accountKey, splitAccount } from "./account-name";
 import type { ArtistGenres } from "./artist-genres";
 import type { Upstream } from "./config";
 import { findsVersion } from "./fresh-finds";
@@ -22,11 +22,6 @@ interface MixRefreshDeps {
   credentials: (server: string, user: string) => Credentials | null;
   genres?: ArtistGenres | null;
 }
-
-const keyFor = (account: string): string => {
-  const [server, user] = splitAccount(account);
-  return `${server}:${accountName(user)}`;
-};
 
 /** Makes everyone's mixes when their day or part of the day turns, and saves them to Navidrome, with nobody having to open lodesong. */
 export class MixRefresh {
@@ -54,7 +49,7 @@ export class MixRefresh {
   }
 
   async row(account: string, zone: string | undefined, now = Date.now()): Promise<SavedMix[]> {
-    const key = keyFor(account);
+    const key = accountKey(account);
     const known = zoneNamed(zone ?? "");
     if (known) this.write(`mixes-zone:${key}`, known);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -67,17 +62,17 @@ export class MixRefresh {
 
   /** `Alice` and `alice` are one Navidrome login: the spelling that played last has the history, signed in or not. */
   private listener(account: string): string {
-    const key = keyFor(account);
+    const key = accountKey(account);
     return (
       this.deps.db
         .query<{ account: string }, []>("select account from plays group by account order by max(started) desc")
         .all()
-        .find((row) => keyFor(row.account) === key)?.account ?? account
+        .find((row) => accountKey(row.account) === key)?.account ?? account
     );
   }
 
   refresh(account: string, now = Date.now()): Promise<boolean> {
-    const key = keyFor(account);
+    const key = accountKey(account);
     const running = this.runs.get(key);
     if (running) return running;
     const run = this.make(account, key, now)
@@ -125,10 +120,11 @@ export class MixRefresh {
     );
     // Taken before the slow part: a change while the playlists are written must not count as in them.
     const made = stamp();
-    const artists = artistsOf(db, server);
+    const indexed = db.query("select 1 from idx_items where server = ? and kind = 'song' limit 1").get(server);
     const away = played && played < now - WINDOW_DAYS * 86_400_000;
-    if (!artists.length || (!mixes.length && away)) return false;
-    if (!(await savePlaylists(db, upstream, login, key, mixes, artists))) return this.trouble(key, "navidrome didn't save every mix");
+    if (!indexed || (!mixes.length && away)) return false;
+    if (!(await savePlaylists(db, upstream, login, key, mixes, artistsOf(db, server))))
+      return this.trouble(key, "navidrome didn't save every mix");
     this.troubled.delete(key);
     this.write(`mixes-made:${key}`, made);
     genres?.report(server, null);

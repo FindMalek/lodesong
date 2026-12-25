@@ -49,8 +49,8 @@ export async function wantedBy(upstream: Upstream, credentials: Credentials, son
       continue;
     }
     // `validUntil` is a smart playlist: its rules picked the song, not a person.
-    const comment = typeof playlist.comment === "string" ? playlist.comment : null;
-    if (holdsTrials(playlist.name) || isPending(playlist.name) || isOurs({ name: playlist.name, comment }) || playlist.validUntil) continue;
+    const made = { name: playlist.name, comment: typeof playlist.comment === "string" ? playlist.comment : null };
+    if (holdsTrials(playlist.name) || isPending(made) || isOurs(made) || playlist.validUntil) continue;
     const found = await subsonic<{ playlist?: { entry?: { id?: unknown }[] } }>(upstream, credentials, "getPlaylist", { id: playlist.id });
     if (!found?.playlist) complete = false;
     for (const entry of found?.playlist?.entry ?? []) if (typeof entry.id === "string" && songs.includes(entry.id)) wanted.add(entry.id);
