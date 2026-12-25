@@ -424,16 +424,18 @@ test("someone who hasn't played for months keeps their last mixes", async () => 
 });
 
 test("a playlist renamed right after its songs were replaced keeps the new name", async () => {
-  const { refresh, lists, during } = setup();
+  const { refresh, lists, writes, during } = setup();
   await refresh.tick(NOW);
   const mine = lists.find((item) => item.name === "daily mix 1") as FakePlaylist;
   const before = mine.songs;
   during.read = () => {
     if (mine.songs !== before) mine.name = "road trip";
   };
+  const sent = writes.length;
   await refresh.tick(NOW + DAY_MS);
   await refresh.tick(NOW + DAY_MS);
   expect(mine.name).toBe("road trip");
+  expect(writes.slice(sent)).not.toContain(`updatePlaylist ${mine.id}`);
 });
 
 test("a half-made playlist a person described is theirs", async () => {
