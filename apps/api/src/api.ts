@@ -28,6 +28,7 @@ import { ListenRooms, type Peer } from "./listen";
 import type { LyricsService } from "./lyrics";
 import { forgetMisses, lyricsCoverageReport, missingLyrics } from "./lyrics-coverage";
 import { lyricsCoverage, queryLyrics } from "./lyrics-search";
+import type { MixRefresh } from "./mix-refresh";
 import { momentNotes } from "./moments";
 import { ShareCards, type ShareKind } from "./og";
 import { originOf } from "./origin-of";
@@ -40,7 +41,7 @@ import { latestFor, lineAt, NOTHING, type NowPlayingEntry, type RemoteNow, remot
 import { createRpc, accountOf as dataAccount } from "./rpc";
 import { search } from "./search";
 import type { IndexSync } from "./search-index";
-import type { Session, SessionStore } from "./sessions";
+import { REMOTE_AGENT, type Session, type SessionStore } from "./sessions";
 import { RateLimit } from "./share-limit";
 import { SharedCards } from "./share-store";
 import { SHARE_KINDS, SHARE_LIFE_MS, ShareTokens } from "./share-token";
@@ -54,7 +55,6 @@ const COOKIE = "kp_session";
 const FOLDERS_TTL_MS = 10 * 60_000;
 const LIKES_TIMEOUT_MS = 2_000;
 const LIKES_RETRY_MS = 60_000;
-const REMOTE_AGENT = "terminal · now playing";
 const API_AGENT = "api token";
 /** Requests that change or read data must carry this header. Cross-site pages can't set it without a CORS preflight. */
 const CSRF_HEADER = "x-lodesong";
@@ -186,6 +186,7 @@ export interface ApiOptions {
   musicbrainz?: MusicBrainz | null;
   artistGenres?: ArtistGenres | null;
   followSync?: FollowSync | null;
+  mixRefresh?: MixRefresh | null;
   rooms?: ListenRooms;
   devices?: DeviceHub | null;
   feedback?: FeedbackTarget | null;
@@ -244,6 +245,7 @@ export function createApi({
   musicbrainz = null,
   artistGenres = null,
   followSync = null,
+  mixRefresh = null,
   devices = null,
   groq = null,
   audiomuseUrl = null,
@@ -288,8 +290,6 @@ export function createApi({
   const rpcHandler = createRpc({
     library,
     updates,
-    groq,
-    fetcher,
     upstreamFor,
     foldersFor,
     likesFor,
@@ -298,6 +298,7 @@ export function createApi({
     releases,
     artistGenres,
     followSync,
+    mixRefresh,
     publicDemo,
   });
 

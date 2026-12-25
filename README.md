@@ -168,9 +168,9 @@ every other app agrees with it.
 
 **Discover** · [mixes](docs/mixes.md)
 
-- **Made for you** on home: daily mixes grouped by the artists you play together, **discover weekly** every Friday
-  (songs you own and never played) and a **daylist** that changes four times a day, all saved as Navidrome playlists so
-  your phone has them too.
+- **Made for you** on home: mixes by genre, mood and decade, daily mixes grouped by the artists you play together,
+  **discover weekly** every Friday (songs you own and never played) and a **daylist** that changes four times a day. The
+  server keeps them all up to date as Navidrome playlists, so your phone has them too.
 - **Playlists from a prompt** ("late night drive, 90s, no vocals": Groq picks artists from your library, the server
   builds the list from songs you own), and **playlist folders** (nest 4 deep, drag playlists in, a folder keeps its own
   picture or generated aura) that live in lodesong, not in Navidrome. A new playlist gets the animated dither cover, or a

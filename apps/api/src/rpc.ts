@@ -17,10 +17,11 @@ import { markShown } from "./fresh-finds";
 import { type UpdateCheck, VERSION } from "./health";
 import { readPlays, recordPlay } from "./history";
 import { likesKey } from "./likes";
+import { localTime, serverZone, zoneNamed } from "./local-time";
 import type { LyricsService } from "./lyrics";
-import { listening, madeForYou, mixesVersion, nearToday, slotOf } from "./mixes";
+import type { MixRefresh } from "./mix-refresh";
+import { type Mix, madeForYou, mixesVersion, playsVersion, slotOf } from "./mixes";
 import { addMoment, deleteMoment, listMoments, updateMoment } from "./moments";
-import { type Groq, moodMixes } from "./mood-mixes";
 import { listPlaylistCovers, setPlaylistCover, sweepPlaylistCovers } from "./playlist-covers";
 import {
   createFolder,
@@ -48,15 +49,12 @@ import {
 } from "./releases";
 import type { Session } from "./sessions";
 import { forgottenFavourites, listeningStats } from "./stats";
-import { weeklyPlaylists } from "./weekly-playlists";
 
 // `createApi` checks the CSRF header and finds the session first, so a handler only ever sees a signed-in user.
 
 export interface RpcDeps {
   library: Database;
   updates: UpdateCheck;
-  groq: Groq | null;
-  fetcher: typeof fetch;
   upstreamFor(id: string): Upstream | undefined;
   foldersFor(session: Session, upstream: Upstream): Promise<string[]>;
   likesFor?(session: Session, upstream: Upstream): Promise<Set<string> | null>;
@@ -65,19 +63,15 @@ export interface RpcDeps {
   releases?: ReleaseWatch | null;
   artistGenres?: ArtistGenres | null;
   followSync?: FollowSync | null;
+  mixRefresh?: MixRefresh | null;
   publicDemo?: boolean;
 }
 
-type Context = { session: Session | null; client: string };
-
-type Made = Awaited<ReturnType<typeof madeForYou>>;
+type Context = { session: Session | null; client: string; browser: boolean };
 
 export const accountOf = (session: Session) => `${session.server}:${session.user}`;
 
 const MIXES_TTL_MS = 60 * 60_000;
-const GROQ_MISS_TTL_MS = 2 * 60_000;
-// Groq answers never hold the daily mixes longer than this; a late answer is kept for the next request.
-const AI_WAIT_MS = 1_500;
 const OK = { ok: true } as const;
 
 const refusal = (reason: FolderReason) => new ORPCError(reason === "missing" ? "NOT_FOUND" : "BAD_REQUEST", { message: reason });
@@ -117,8 +111,6 @@ const hiddenIn = (db: Database, account: string, playlist: string): string[] =>
 export function createRpc({
   library,
   updates,
-  groq,
-  fetcher,
   upstreamFor,
   foldersFor,
   likesFor,
@@ -127,35 +119,24 @@ export function createRpc({
   releases = null,
   artistGenres = null,
   followSync = null,
+  mixRefresh = null,
   publicDemo = false,
 }: RpcDeps) {
   const moodPlaylists = createMoodPlaylists(library, cache);
-  const aiRuns = new Map<string, Promise<Made>>();
-  // Mood and weekly playlists don't depend on the version of the plays, so a play or a like doesn't redo them. They run
-  // side by side and, past AI_WAIT_MS, the row goes out without them while the run finishes for the next request.
-  const aiMixes = async (key: string, groqNow: Groq, account: string, day: number, server: string, liked: Set<string> | null) => {
-    const cached = await cache.get<Made>(key);
+  /** For the public demo, and until Navidrome has taken the first ones. */
+  const unsavedMixes = async (session: Session, at: { day: number; hour: number; zone: string }): Promise<Mix[]> => {
+    const account = accountOf(session);
+    const upstream = upstreamFor(session.server);
+    const liked = upstream && likesFor ? await likesFor(session, upstream) : new Set<string>();
+    const version = [playsVersion(library, account), mixesVersion(library, session.server, account), releasesVersion(library, account)];
+    const key = `mixes:${account}:${at.day}:${slotOf(at.hour)}:${at.zone}:${version.join(":")}:${likesKey(liked)}`;
+    const cached = await cache.get<Mix[]>(key);
     if (cached) return cached;
-    let run = aiRuns.get(key);
-    if (!run) {
-      run = (async () => {
-        const heard = listening(library, server, account, Date.now(), liked ?? new Set());
-        const [moods, weekly] = await Promise.all([
-          moodMixes(library, groqNow, account, day, heard, fetcher),
-          weeklyPlaylists(library, groqNow, account, day, heard, fetcher),
-        ]);
-        const mixes = [...moods, ...weekly];
-        // Groq coming back empty is most likely a timeout or a rate limit, so that answer is kept only briefly.
-        await cache.set(key, mixes, !moods.length || !weekly.length ? GROQ_MISS_TTL_MS : MIXES_TTL_MS);
-        return mixes;
-      })().finally(() => aiRuns.delete(key));
-      aiRuns.set(key, run);
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<Made>((resolve) => {
-      timer = setTimeout(() => resolve([]), AI_WAIT_MS);
-    });
-    return Promise.race([run.catch((): Made => []), late]).finally(() => clearTimeout(timer));
+    const now = Date.now();
+    const made = madeForYou(library, session.server, account, at, now, artistsWithReleases(library, account, now), liked);
+    // Empty means not ready yet (no plays, the index building): asked again, never kept.
+    if (made.length) await cache.set(key, made, MIXES_TTL_MS);
+    return made;
   };
   const folderLimit = publicDemo ? MAX_DEMO_FOLDERS : MAX_FOLDERS;
   const upstreamOf = (session: Session): Upstream => {
@@ -183,29 +164,14 @@ export function createRpc({
       })),
     },
     mixes: signedIn.mixes.handler(async ({ context, input }) => {
-      const { session } = context;
-      const account = accountOf(session);
-      const day = nearToday(input.day, Date.now());
-      const upstream = upstreamFor(session.server);
-      const liked = upstream && likesFor ? await likesFor(session, upstream) : new Set<string>();
-      // ~30 ms with 10k songs, and the same answer until the slot, a play, the index, a like or a "never" pref changes.
-      const key = `mixes:${account}:${day}:${slotOf(input.hour)}:${input.tz}:${mixesVersion(library, session.server, account)}:${releasesVersion(library, account)}:${likesKey(liked)}`;
-      const cached = await cache.get<{ day: number; mixes: Made }>(key);
-      const made =
-        cached?.mixes ??
-        madeForYou(
-          library,
-          session.server,
-          account,
-          { day, hour: input.hour, tzMinutes: input.tz },
-          Date.now(),
-          artistsWithReleases(library, account, Date.now()),
-          liked,
-        );
-      // Empty means not ready yet (no plays, the index building): asked again, never kept.
-      if (!cached && made.length) await cache.set(key, { day, mixes: made }, MIXES_TTL_MS);
-      const ai = groq ? await aiMixes(`mixes-ai:${account}:${day}`, groq, account, day, session.server, liked) : [];
-      const finds = made.find((mix) => mix.id === "fresh-finds");
+      const { session, account } = context;
+      const zone = zoneNamed(input.zone ?? "") ?? serverZone();
+      const { day, hour } = localTime(zone, Date.now());
+      // A page left open since before the server saved the mixes sends no zone, and would save them itself, over people's own playlists.
+      if (context.browser && !input.zone) return { day, mixes: [] };
+      const saved = mixRefresh ? await mixRefresh.row(account, input.zone) : [];
+      const mixes = saved.length ? saved : await unsavedMixes(session, { day, hour, zone });
+      const finds = mixes.find((mix) => mix.id === "fresh-finds");
       if (finds)
         markShown(
           library,
@@ -213,7 +179,7 @@ export function createRpc({
           finds.songs.map((song) => song.id),
           Date.now(),
         );
-      return { day, mixes: [...made, ...ai] };
+      return { day, mixes };
     }),
     follows: {
       list: signedIn.follows.list.handler(({ context }) => {
@@ -430,12 +396,15 @@ export function createRpc({
     rpc: async (request: Request, session: Session | null): Promise<Response> => {
       const { matched, response } = await rpcHandler.handle(request, {
         prefix: "/api/rpc",
-        context: { session, client: clientOf(request) },
+        context: { session, client: clientOf(request), browser: true },
       });
       return matched ? response : notFound();
     },
     http: async (request: Request, session: Session | null): Promise<Response> => {
-      const { matched, response } = await httpHandler.handle(request, { prefix: "/api", context: { session, client: clientOf(request) } });
+      const { matched, response } = await httpHandler.handle(request, {
+        prefix: "/api",
+        context: { session, client: clientOf(request), browser: false },
+      });
       return matched ? response : notFound();
     },
   };

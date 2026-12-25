@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { normalize } from "@lodesong/shared/normalize";
+import { splitAccount } from "./account-name";
 import type { Upstream } from "./config";
 import type { Deezer, DeezerTrack } from "./deezer";
 import { createFindTables, type Find, setPaused, unfreeze } from "./fresh-finds";
@@ -34,10 +35,6 @@ export interface FreshMusicDeps {
   ignored: string[];
 }
 
-const split = (account: string): [string, string] => {
-  const at = account.indexOf(":");
-  return [account.slice(0, at), account.slice(at + 1)];
-};
 const keyOf = (artist: string, title: string) => `${normalize(artist)}|${normalize(title)}`;
 
 /** Fetches a few new songs twice a week, and a week after they were first offered takes back the ones nobody kept. */
@@ -97,7 +94,7 @@ export class FreshMusic {
     // All together, so what one pass finds in the way is the whole reason, and a later pass clears it.
     if (!all.some((find) => now - find.checked >= CHECK_EVERY_MS)) return;
     for (const find of all) this.set(find.key, { checked: now });
-    const byServer = Map.groupBy(all, (find) => split(find.account)[0]);
+    const byServer = Map.groupBy(all, (find) => splitAccount(find.account)[0]);
     const reasons: string[] = [];
     for (const [server, finds] of byServer) {
       const open: Find[] = [];
@@ -152,7 +149,7 @@ export class FreshMusic {
     if (!upstream) return { wanted, unread, checked, paused: "its server isn't set up any more" };
     const songs = finds.map((find) => find.song_id as string);
     for (const account of new Set([...this.deps.accounts(), ...finds.map((find) => find.account)])) {
-      const [on, user] = split(account);
+      const [on, user] = splitAccount(account);
       if (on !== server) continue;
       const theirFind = finds.some((find) => find.account === account);
       if (!theirFind && this.deps.ignored.some((name) => name.toLowerCase() === user.toLowerCase())) continue;
@@ -168,7 +165,7 @@ export class FreshMusic {
       for (const id of theirs.unread) unread.add(id);
     }
     const noted = db.query<{ account: string; song_id: string }, []>("select distinct account, song_id from moments").all();
-    for (const row of noted) if (split(row.account)[0] === server && songs.includes(row.song_id)) wanted.add(row.song_id);
+    for (const row of noted) if (splitAccount(row.account)[0] === server && songs.includes(row.song_id)) wanted.add(row.song_id);
     return { wanted, unread, checked, paused };
   }
 
@@ -205,7 +202,7 @@ export class FreshMusic {
 
   private async pick(account: string, room: number, now: number): Promise<{ track: DeezerTrack; near: string }[]> {
     const { db, deezer } = this.deps;
-    const [server] = split(account);
+    const [server] = splitAccount(account);
     const owned = new Set<string>();
     const artists = new Set<string>();
     for (const row of db

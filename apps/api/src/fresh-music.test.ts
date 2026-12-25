@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { signed } from "@lodesong/shared/made-mixes";
 import { openLibraryDb } from "./db";
 import { Deezer } from "./deezer";
 import { type Find, freeze, markShown, pausedReason, setPaused } from "./fresh-finds";
@@ -16,7 +17,7 @@ interface Person {
   starred?: string[];
   albums?: string[];
   ratings?: Record<string, number>;
-  playlists?: { name: string; songs: string[]; validUntil?: string }[];
+  playlists?: { name: string; comment?: string; songs: string[]; validUntil?: string }[];
   fails?: string;
 }
 
@@ -196,6 +197,12 @@ test("nothing leaves while anybody's likes or playlists can't be read, before it
   expect(await verdict({ u: {} }, { signedIn: [] })).toBe("waits");
   expect(await verdict({ u: {} }, { after: 6 * DAY })).toBe("waits");
   expect(await verdict({ u: {} }, { offered: false, after: 60 * DAY })).toBe("waits");
+});
+
+test("a playlist lodesong made doesn't keep a song, one renamed by a person does", async () => {
+  const comment = signed("new from artists you follow: Hurt", "release radar");
+  expect(await verdict({ u: { playlists: [{ name: "release radar", comment, songs: [NEW] }] } })).toBe("removed");
+  expect(await verdict({ u: { playlists: [{ name: "keepers", comment, songs: [NEW] }] } })).toBe("kept");
 });
 
 test("a like counts even when the same person's playlists can't be read", async () => {

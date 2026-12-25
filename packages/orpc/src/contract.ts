@@ -92,14 +92,13 @@ export const contract = {
       method: "GET",
       path: "/mixes",
       summary: "Everything made for you right now",
-      description: "Daily mixes, discover weekly, the daylist, release radar, on this day, and with Groq the mood and weekly playlists.",
+      description:
+        "The daylist, mixes by genre, mood and decade, daily mixes, discover weekly, release radar and on this day, as saved to Navidrome.",
       tags: ["Mixes"],
     })
     .input(
       z.object({
-        day: z.coerce.number().int().describe("Your local days since the epoch"),
-        hour: z.coerce.number().int().min(0).max(23).describe("Your local hour"),
-        tz: tz.describe("Your getTimezoneOffset(), in minutes"),
+        zone: z.string().max(64).optional().describe("Your time zone, like Europe/Paris: mixes turn over at its midnight"),
       }),
     )
     .output(z.object({ day: z.number(), mixes: z.array(mixSchema) })),

@@ -60,6 +60,9 @@ test("songs you play become daily mixes on home, saved as navidrome playlists to
     })
     .toBe(true);
 
+  await page.getByRole("button", { name: /^show all \d+$/ }).click();
+  await expect(mixes.getByRole("button", { name: "play daily mix 1" })).toBeInViewport();
+
   // The card opens the mix as a playlist; the play button on it plays.
   await page.reload();
   await mixes.getByRole("link", { name: "daily mix 1" }).click();
@@ -108,7 +111,7 @@ test("daily mixes come back within two seconds on a cold cache", async ({ page, 
   const started = Date.now();
   const result = await call("/api/rpc/mixes", {
     method: "POST",
-    body: JSON.stringify({ json: { day: Math.floor(Date.now() / 86_400_000), hour: 9, tz: 0 } }),
+    body: JSON.stringify({ json: { zone: "UTC" } }),
   });
   expect(Date.now() - started).toBeLessThan(2_000);
   expect(JSON.stringify(result)).toContain("daily-1");

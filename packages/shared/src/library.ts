@@ -32,5 +32,6 @@ export const mixSchema = z.object({
   name: z.string(),
   description: z.string(),
   songs: z.array(songSchema),
+  playlist: z.string().optional().describe("The Navidrome playlist it is saved as"),
 });
 export type Mix = z.infer<typeof mixSchema>;

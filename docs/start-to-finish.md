@@ -63,7 +63,7 @@ stars your likes in Navidrome, until you turn it off. What it couldn't verify wa
 ## 6. Make it yours
 
 - **Mixes** (daily mixes, discover weekly, the daylist) need a few days of listening first. [mixes](mixes.md)
-- **Playlists from a prompt** and the mood mixes need a Groq API key in `.env` (`GROQ_API_KEY`). [mixes](mixes.md#playlists-from-a-prompt)
+- **Playlists from a prompt** need a Groq API key in `.env` (`GROQ_API_KEY`). [mixes](mixes.md#playlists-from-a-prompt)
 - **Shortcuts**: everything has a key; `?` shows them all. [shortcuts](shortcuts.md)
 - **Your own tools**: settings → sync → api token, then the reference at `/api`. [api](api.md)
 

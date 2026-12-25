@@ -3,7 +3,7 @@ import { openLibraryDb } from "./db";
 import { createFindTables } from "./fresh-finds";
 import { recordPlay } from "./history";
 import { holdsTrials } from "./made-for-you";
-import { blend, dailyMixes, keyOf, type Listening, listening, madeForYou, mixesVersion, nearToday, seeded } from "./mixes";
+import { blend, dailyMixes, keyOf, type Listening, listening, madeForYou, mixesVersion, playsVersion, seeded } from "./mixes";
 import { changeSong } from "./prefs";
 import { setFollow } from "./releases";
 import { createIndexTables } from "./search-index";
@@ -70,7 +70,7 @@ test("discover weekly is only songs you never played; the daylist follows what y
       finished: true,
     });
   }
-  const at = (hour: number) => madeForYou(db, "s", "s:u", { day: 20_385, hour, tzMinutes: 0 }, NOW);
+  const at = (hour: number) => madeForYou(db, "s", "s:u", { day: 20_385, hour, zone: "UTC" }, NOW);
   const discover = at(9).find((mix) => mix.id === "discover-weekly");
   expect(discover?.songs.map((item) => item.id).sort()).toEqual(["a2", "n1"]);
   expect(at(9).find((mix) => mix.id === "daylist")?.description).toContain("morning: Hurt");
@@ -78,8 +78,7 @@ test("discover weekly is only songs you never played; the daylist follows what y
 });
 
 test("release radar is new songs by artists you follow; on this day is what you played a year ago", async () => {
-  const { madeForYou, listening } = await import("./mixes");
-  const { moodMixes } = await import("./mood-mixes");
+  const { madeForYou } = await import("./mixes");
   const db = openLibraryDb(":memory:");
   createIndexTables(db);
   const fresh = new Date(NOW - 5 * DAY_MS).toISOString();
@@ -97,38 +96,16 @@ test("release radar is new songs by artists you follow; on this day is what you 
   recordPlay(db, "s:u", "", { song: song("y", "Hurt", "Rapture"), started: NOW - 366 * DAY_MS, listened: 200, finished: true });
 
   setFollow(db, "s:u", "Hurt", "followed");
-  const mixes = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW);
+  const mixes = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, zone: "UTC" }, NOW);
   // Zola is new too, but you don't follow Zola.
   expect(mixes.find((mix) => mix.id === "release-radar")?.songs.map((item) => item.id)).toEqual(["h2"]);
   expect(mixes.find((mix) => mix.id === "on-this-day")?.songs.map((item) => item.id)).toEqual(["h1"]);
-
-  let calls = 0;
-  const groq = (async () => {
-    calls++;
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ focus: ["Hurt", "Not Mine"] }) } }] });
-  }) as unknown as typeof fetch;
-  const settings = { key: "k", model: "m", url: "http://groq" };
-  for (const [id, artist] of [
-    ["a1", "Abba"],
-    ["t1", "Tool"],
-  ] as const) {
-    db.query(
-      "insert into idx_items (server, kind, id, folder, name, norm, plays, data, generation) values ('s', 'song', ?, '1', 'n', 'n', 0, ?, 1)",
-    ).run(id, JSON.stringify({ ...song(id, artist, "x"), created: old }));
-    recordPlay(db, "s:u", "", { song: song(id, artist, "x"), started: NOW - 2 * DAY_MS, listened: 200, finished: true });
-  }
-  const l = listening(db, "s", "s:u", NOW);
-  const first = await moodMixes(db, settings, "s:u", 20_385, l, groq);
-  expect(first.map((mix) => mix.name)).toEqual(["focus mix"]);
-  expect(first[0]?.songs.every((item) => item.artist === "Hurt")).toBe(true);
-  await moodMixes(db, settings, "s:u", 20_386, l, groq);
-  expect(calls).toBe(1);
 });
 
 test("the cache key for made for you changes with a play or a never pref, and only then", () => {
   const db = openLibraryDb(":memory:");
   createIndexTables(db);
-  const version = () => mixesVersion(db, "s", "s:u");
+  const version = () => `${playsVersion(db, "s:u")}:${mixesVersion(db, "s", "s:u")}`;
   const before = version();
   expect(version()).toBe(before);
   recordPlay(db, "s:u", "", { song: song("a1", "Hurt", "Rapture"), started: NOW, listened: 200, finished: true });
@@ -263,13 +240,6 @@ test("a small library still gets a full mix on the next day", () => {
   playsOf(db, "s:u", "Hurt", "Song 0");
   idsOn(db, "s:u", 20_000);
   expect(idsOn(db, "s:u", 20_001)).toHaveLength(50);
-});
-
-test("a day far from the server's is pulled back, so it can't wipe or flood the history", () => {
-  const today = Math.floor(NOW / DAY_MS);
-  expect(nearToday(today + 1, NOW)).toBe(today + 1);
-  expect(nearToday(9_000_000_000, NOW)).toBe(today);
-  expect(nearToday(-5, NOW)).toBe(today);
 });
 
 test("the same song under two ids shows once, and a repeat of the day's mix is identical", () => {
@@ -497,7 +467,7 @@ test("the daylist stays off the songs of the daily mixes while there are others"
   createIndexTables(db);
   songsOf(db, ["Seed"], 200);
   heard(db, "s:u", ["Seed"], 80);
-  const slot = { day: 20_000, hour: new Date(NOW).getUTCHours(), tzMinutes: 0 };
+  const slot = { day: 20_000, hour: new Date(NOW).getUTCHours(), zone: "UTC" };
   for (const liked of [null, new Set<string>()]) {
     const made = madeForYou(db, "s", "s:u", slot, NOW, new Set(), liked);
     const daylist = made.find((mix) => mix.id === "daylist")?.songs ?? [];
@@ -846,7 +816,7 @@ test("skips never count as plays: not in what you played, your top artists, a so
   expect(l?.counts.has("skipper")).toBe(false);
   expect(l?.playedKeys.has(keyOf(song("s1", "Skipper", "Nope")))).toBe(false);
   expect(l?.signals.get(keyOf(song("s1", "Skipper", "Nope")))).toEqual({ plays: 0, skips: 5, last: 0 });
-  const daylist = madeForYou(db, "s", "s:u", { day: 20_000, hour: 8, tzMinutes: 0 }, NOW).find((mix) => mix.id === "daylist");
+  const daylist = madeForYou(db, "s", "s:u", { day: 20_000, hour: 8, zone: "UTC" }, NOW).find((mix) => mix.id === "daylist");
   expect(daylist?.description).toContain("Hurt");
   expect(daylist?.description).not.toContain("Skipper");
 });
@@ -931,7 +901,7 @@ test("release radar shows the newest copy of a song, whichever id comes first", 
   ]);
   playsOf(db, "s:u", "Hurt", "Played");
   setFollow(db, "s:u", "Hurt", "followed");
-  const radar = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW).find((mix) => mix.id === "release-radar");
+  const radar = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, zone: "UTC" }, NOW).find((mix) => mix.id === "release-radar");
   expect(radar?.songs.map((item) => item.id)).toEqual(["b-new"]);
 });
 
@@ -959,7 +929,7 @@ test("release radar needs a follow: none for a light listener, none once unfollo
   ]);
   // One play is not enough to be auto-followed.
   recordPlay(db, "s:u", "", { song: song("p", "Hurt", "Played"), started: NOW - DAY_MS, listened: 200, finished: true });
-  const radar = () => madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW).find((mix) => mix.id === "release-radar");
+  const radar = () => madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, zone: "UTC" }, NOW).find((mix) => mix.id === "release-radar");
   expect(radar()).toBeUndefined();
 
   const before = mixesVersion(db, "s", "s:u");
@@ -976,7 +946,7 @@ test("release radar follows an artist you play often without you following them 
   createIndexTables(db);
   index(db, [{ ...song("n", "Hurt", "New"), created: new Date(NOW - DAY_MS).toISOString() }]);
   playsOf(db, "s:u", "Hurt", "Played");
-  const mixes = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW);
+  const mixes = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, zone: "UTC" }, NOW);
   expect(mixes.find((mix) => mix.id === "release-radar")?.songs.map((item) => item.id)).toEqual(["n"]);
 });
 
@@ -1000,10 +970,10 @@ test("a song on trial is in fresh finds and in one daily mix on one day, near wh
   fetched("n3", "s:u", "gone");
   fetched("n4", "s:u", "leaving");
   const on = (day: number, liked: Set<string> | null = new Set()) =>
-    madeForYou(db, "s", "s:u", { day, hour: 9, tzMinutes: 0 }, NOW, new Set(), liked);
+    madeForYou(db, "s", "s:u", { day, hour: 9, zone: "UTC" }, NOW, new Set(), liked);
   const holding = (mixes: ReturnType<typeof on>, id: string) => mixes.filter((mix) => mix.songs.some((item) => item.id === id));
   const first = on(20_000);
-  const [home, finds] = holding(first, "n1");
+  const [finds, home] = holding(first, "n1");
   expect(home?.id).toMatch(/^daily-/);
   expect(home?.songs).toHaveLength(50);
   expect(finds?.id).toBe("fresh-finds");
@@ -1025,7 +995,7 @@ test("a new song is in no mix while its id isn't known yet, though it is in the 
   index(db, [{ ...song("n", "Hurt", "New"), created: new Date(NOW - DAY_MS).toISOString() }]);
   playsOf(db, "s:u", "Hurt", "Played");
   const holding = () =>
-    madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW).filter((mix) => mix.songs.some((item) => item.id === "n"));
+    madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, zone: "UTC" }, NOW).filter((mix) => mix.songs.some((item) => item.id === "n"));
   expect(holding().map((mix) => mix.id)).toContain("release-radar");
   db.run(`insert into fetched_songs (key, account, artist, title, near, input, state)
     values ('hurt|new', 's:u', 'Hurt', 'New', 'hurt', '', 'asked')`);
@@ -1039,6 +1009,6 @@ test("someone who played nothing lately still gets the songs fetched for them", 
   index(db, [song("n", "X", "Hit")]);
   db.run(`insert into fetched_songs (key, account, artist, title, near, input, song_id, state)
     values ('x|hit', 's:u', 'X', 'Hit', 'x', '', 'n', 'trial')`);
-  const mixes = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, tzMinutes: 0 }, NOW);
+  const mixes = madeForYou(db, "s", "s:u", { day: 20_385, hour: 12, zone: "UTC" }, NOW);
   expect(mixes.map((mix) => [mix.id, mix.songs.map((item) => item.id)])).toEqual([["fresh-finds", ["n"]]]);
 });
