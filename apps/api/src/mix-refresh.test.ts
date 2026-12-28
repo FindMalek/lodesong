@@ -198,6 +198,16 @@ test("mixes from before are taken over, the newest of two, and nothing unsigned 
   ).toBe(true);
 });
 
+test("a row saved in an older order is put in the new one at once, without writing the playlists again", async () => {
+  const { db, refresh, writes } = setup();
+  await refresh.tick(NOW);
+  db.run("update made_mixes set place = place + 100 where id like 'daily-%'");
+  db.run("update meta set value = substr(value, instr(value, '|') + 1) where key = 'mixes-made:s:demo'");
+  writes.length = 0;
+  expect((await refresh.row("s:demo", "Europe/Paris", NOW))[0]?.id).toBe("daily-1");
+  expect(writes).toEqual([]);
+});
+
 test("a song marked never while the playlists are written leaves them at the next look", async () => {
   const { db, refresh, lists, during } = setup();
   const never = { id: "" };
