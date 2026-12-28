@@ -206,7 +206,7 @@ export function savedMixes(db: Database, server: string, key: string): SavedMix[
   const read = db.query<{ data: string }, [string, string]>("select data from idx_items where server = ? and kind = 'song' and id = ?");
   return db
     .query<{ id: string; name: string; description: string; songs: string; playlist: string }, [string]>(
-      "select id, name, description, songs, playlist from made_mixes where account = ? and saved is not null and playlist is not null order by place",
+      "select id, name, description, songs, playlist from made_mixes where account = ? and saved is not null and playlist is not null order by id like 'daily-%' desc, place",
     )
     .all(key)
     .map((row) => ({
