@@ -60,8 +60,7 @@ test("songs you play become daily mixes on home, saved as navidrome playlists to
     })
     .toBe(true);
 
-  await page.getByRole("button", { name: /^show all \d+$/ }).click();
-  await expect(mixes.getByRole("button", { name: "play daily mix 1" })).toBeInViewport();
+  await expect(mixes.getByRole("listitem").first().getByRole("button", { name: "play daily mix 1" })).toBeAttached();
 
   // The card opens the mix as a playlist; the play button on it plays.
   await page.reload();
@@ -81,6 +80,7 @@ test.describe(() => {
     signedIn,
   }) => {
     await playOneArtist(page);
+    await page.setViewportSize({ width: 420, height: 900 });
     const mixes = page.getByRole("list", { name: "made for you" });
     await signedIn.goto("/");
     await expect(mixes.getByRole("button", { name: "play daily mix 1" })).toBeAttached();
@@ -102,6 +102,9 @@ test.describe(() => {
     expect(filled.section?.height).toBeGreaterThan(0);
     expect(Math.abs((filled.section?.height ?? 0) - (held.section?.height ?? 0))).toBeLessThanOrEqual(2);
     expect(filled.below?.y).toBe(held.below?.y);
+    expect(await mixes.evaluate((list) => list.scrollWidth - list.clientWidth)).toBe(0);
+    const tops = await mixes.getByRole("listitem").evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top));
+    expect(new Set(tops).size).toBeGreaterThan(1);
   });
 });
 

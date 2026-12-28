@@ -973,7 +973,7 @@ test("a song on trial is in fresh finds and in one daily mix on one day, near wh
     madeForYou(db, "s", "s:u", { day, hour: 9, zone: "UTC" }, NOW, new Set(), liked);
   const holding = (mixes: ReturnType<typeof on>, id: string) => mixes.filter((mix) => mix.songs.some((item) => item.id === id));
   const first = on(20_000);
-  const [finds, home] = holding(first, "n1");
+  const [home, finds] = holding(first, "n1");
   expect(home?.id).toMatch(/^daily-/);
   expect(home?.songs).toHaveLength(50);
   expect(finds?.id).toBe("fresh-finds");

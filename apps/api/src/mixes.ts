@@ -718,13 +718,13 @@ export function madeForYou(
   );
   const found = once(db, l, account, friday, "discover-weekly", settled, () => discover(l, account, friday, boosted));
   return [
+    ...today,
     list && { ...list, id: "daylist" },
     ...themeMixes(db, l, themes, account, day, today, liked !== null),
     freshFinds(db, l.fresh),
     found,
     releaseRadar(db, l, account, now),
     once(db, l, account, day, "on-this-day", settled, () => onThisDay(db, l, account, now)),
-    ...today,
   ].filter((mix): mix is Mix => mix !== null);
 }
 

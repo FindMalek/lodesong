@@ -130,7 +130,7 @@ test("home shows what was saved, with the playlist of each, also when two ask at
   const [first, second] = await Promise.all([refresh.row("s:demo", "Europe/Paris", NOW), refresh.row("s:Demo", "Europe/Paris", NOW)]);
   expect(first).toEqual(second as NonNullable<typeof second>);
   expect(first).toHaveLength(lists.length);
-  expect(first[0]?.id).toBe("daylist");
+  expect(first.slice(0, 6).map((mix) => mix.id)).toEqual(["daily-1", "daily-2", "daily-3", "daily-4", "daily-5", "daily-6"]);
   for (const mix of first) {
     const playlist = lists.find((item) => item.id === mix.playlist);
     expect(playlist?.name).toBe(mix.name);
@@ -196,6 +196,15 @@ test("mixes from before are taken over, the newest of two, and nothing unsigned 
   expect(
     lists.filter((item) => item.id.startsWith("unused")).every((item) => item.name !== "gone mix" && item.name !== "gone too mix"),
   ).toBe(true);
+});
+
+test("a row saved in an older order shows the daily mixes first, without writing the playlists again", async () => {
+  const { db, refresh, writes } = setup();
+  await refresh.tick(NOW);
+  db.run("update made_mixes set place = place + 100 where id like 'daily-%'");
+  writes.length = 0;
+  expect((await refresh.row("s:demo", "Europe/Paris", NOW))[0]?.id).toBe("daily-1");
+  expect(writes).toEqual([]);
 });
 
 test("a song marked never while the playlists are written leaves them at the next look", async () => {
