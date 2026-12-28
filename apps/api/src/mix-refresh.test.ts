@@ -202,7 +202,8 @@ test("a row saved in an older order is put in the new one at once, without writi
   const { db, refresh, writes } = setup();
   await refresh.tick(NOW);
   db.run("update made_mixes set place = place + 100 where id like 'daily-%'");
-  db.run("update meta set value = substr(value, instr(value, '|') + 1) where key = 'mixes-made:s:demo'");
+  const { day } = localTime("Europe/Paris", NOW);
+  db.run(`update meta set value = substr(value, instr(value, '${day}|')) where key = 'mixes-made:s:demo'`);
   writes.length = 0;
   expect((await refresh.row("s:demo", "Europe/Paris", NOW))[0]?.id).toBe("daily-1");
   expect(writes).toEqual([]);
