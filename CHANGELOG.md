@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.0](https://github.com/FindMalek/lodesong/compare/v2.4.0...v2.5.0) (2026-12-28)
+
+
+### Features
+
+* **mixes:** show all mixes again, daily mixes first ([#763](https://github.com/FindMalek/lodesong/issues/763)) ([30f063f](https://github.com/FindMalek/lodesong/commit/30f063fdb8b9a9fed4f562029532a613f8eceb15))
+
 ## [2.4.0](https://github.com/FindMalek/lodesong/compare/v2.3.0...v2.4.0) (2026-12-25)
 
 
