@@ -130,7 +130,7 @@ test("home shows what was saved, with the playlist of each, also when two ask at
   const [first, second] = await Promise.all([refresh.row("s:demo", "Europe/Paris", NOW), refresh.row("s:Demo", "Europe/Paris", NOW)]);
   expect(first).toEqual(second as NonNullable<typeof second>);
   expect(first).toHaveLength(lists.length);
-  expect(first[0]?.id).toBe("daylist");
+  expect(first.slice(0, 6).map((mix) => mix.id)).toEqual(["daily-1", "daily-2", "daily-3", "daily-4", "daily-5", "daily-6"]);
   for (const mix of first) {
     const playlist = lists.find((item) => item.id === mix.playlist);
     expect(playlist?.name).toBe(mix.name);

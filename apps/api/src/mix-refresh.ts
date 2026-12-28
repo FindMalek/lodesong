@@ -14,6 +14,8 @@ import { job } from "./tracing";
 const FIRST_MS = 30_000;
 const TICK_MS = 5 * 60_000;
 const ROW_WAIT_MS = 2_000;
+// Raise it when `madeForYou` changes the order: the saved row keeps the old one until its stamp changes.
+const ORDER_VERSION = 1;
 
 interface MixRefreshDeps {
   db: Database;
@@ -97,6 +99,7 @@ export class MixRefresh {
     const { day, hour } = localTime(zone, now);
     const stamp = () =>
       [
+        ORDER_VERSION,
         day,
         slotOf(hour),
         mixesVersion(db, server, account),

@@ -4,7 +4,7 @@ import { Alert, AlertAction, AlertTitle } from "@lodesong/ui/components/alert";
 import { Button } from "@lodesong/ui/components/button";
 import { useQuery } from "@tanstack/react-query";
 import { PlayIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Aura } from "@/components/aura";
 import { Dither } from "@/components/dither";
 import { Section } from "@/components/library";
@@ -15,18 +15,17 @@ import { queries, queryClient } from "@/lib/queries";
 import { rpc } from "@/lib/rpc";
 import { getUser } from "@/lib/subsonic";
 import type { Playlist, Song } from "@/lib/types";
-import { cn } from "@/lib/utils";
 
 type Mix = SavedMix & { songs: Song[] };
 
 const REFRESH_MS = 5 * 60_000;
 const SEEN_KEY = "keep-player:mixes-seen";
 
-function hadMixes(): boolean {
+function mixesSeen(): number {
   try {
-    return localStorage.getItem(SEEN_KEY) === "1";
+    return Number(localStorage.getItem(SEEN_KEY)) || 0;
   } catch {
-    return false;
+    return 0;
   }
 }
 
@@ -58,7 +57,6 @@ function listNew(mixes: Mix[]): void {
 }
 
 export function MixRow() {
-  const [all, setAll] = useState(false);
   const mixes = useQuery(
     rpc.mixes.queryOptions({
       input: { zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
@@ -78,12 +76,15 @@ export function MixRow() {
   useEffect(() => {
     if (!mixes.isSuccess) return;
     try {
-      localStorage.setItem(SEEN_KEY, data?.length ? "1" : "0");
+      localStorage.setItem(SEEN_KEY, String(data?.length ?? 0));
     } catch {
       return;
     }
   }, [mixes.isSuccess, data?.length]);
-  if (mixes.isPending) return hadMixes() ? <MixRowSkeleton /> : null;
+  if (mixes.isPending) {
+    const seen = mixesSeen();
+    return seen ? <MixRowSkeleton count={seen} /> : null;
+  }
   if (mixes.isError && !data)
     return (
       <Section title="made for you">
@@ -99,24 +100,8 @@ export function MixRow() {
     );
   if (!data?.length) return null;
   return (
-    <Section
-      title="made for you"
-      action={
-        <Button
-          variant="link"
-          size="xs"
-          aria-expanded={all}
-          className="h-4 p-0 font-mono text-muted-foreground"
-          onClick={() => setAll(!all)}
-        >
-          {all ? "show less" : `show all ${data.length}`}
-        </Button>
-      }
-    >
-      <ul
-        aria-label="made for you"
-        className={cn("flex gap-3", all ? "flex-wrap" : "overflow-x-auto overflow-y-hidden [scrollbar-width:none]")}
-      >
+    <Section title="made for you">
+      <ul aria-label="made for you" className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-3">
         {data.map((mix) => {
           const linked = !playlists || playlists.some((item) => item.id === mix.playlist && isOurs(item));
           const href = mix.playlist && linked ? `/playlist/${mix.playlist}` : undefined;
@@ -130,7 +115,7 @@ export function MixRow() {
             </span>
           );
           return (
-            <li key={mix.id} className="group/mix relative flex w-40 shrink-0 flex-col gap-1">
+            <li key={mix.id} className="group/mix relative flex flex-col gap-1">
               {href ? (
                 <Link href={href} aria-label={mix.name}>
                   {cover}
