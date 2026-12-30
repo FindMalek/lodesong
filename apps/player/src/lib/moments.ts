@@ -64,6 +64,7 @@ const handles = new Map<number, { moment: Moment }>();
 function undoSteps(moment: Moment) {
   const handle = handles.get(moment.created) ?? { moment };
   handles.set(moment.created, handle);
+  handle.moment = moment;
   return {
     remove: async () => {
       const { id, created } = handle.moment;
