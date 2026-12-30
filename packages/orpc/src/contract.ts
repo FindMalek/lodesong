@@ -32,7 +32,14 @@ const playSchema = z.object({
   skipped: z.boolean().describe("Left within 30 s without finishing"),
   client: z.string(),
 });
-const momentSchema = z.object({ id: z.number(), song: songSchema, at: z.number(), note: z.string(), created: z.number() });
+const momentSchema = z.object({
+  id: z.number(),
+  song: songSchema,
+  at: z.number(),
+  note: z.string(),
+  created: z.number(),
+  zone: z.string().nullable(),
+});
 const settingsSchema = z.object({ settings: z.record(z.string(), z.unknown()).nullable(), updated: z.number() });
 const prefsSchema = z.object({
   songs: z.array(
@@ -240,7 +247,13 @@ export const contract = {
     add: oc
       .route({ method: "POST", path: "/moments", successStatus: 201, summary: "Save a moment", tags: ["Moments"] })
       .input(
-        z.object({ song: songSchema, at: z.number().min(0).max(86_400).describe("Seconds into the song"), note: z.string().default("") }),
+        z.object({
+          song: songSchema,
+          at: z.number().min(0).max(86_400).describe("Seconds into the song"),
+          note: z.string().default(""),
+          created: z.number().int().min(0).optional().describe("When you saved it, ms since the epoch; now if left out"),
+          zone: z.string().min(1).max(64).nullish().describe("Your time zone then, an IANA name"),
+        }),
       )
       .output(momentSchema),
     update: oc

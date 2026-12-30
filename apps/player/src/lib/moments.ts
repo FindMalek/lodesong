@@ -1,6 +1,7 @@
 import type { Moment } from "@lodesong/shared/moments";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { clock } from "./format";
+import { localZone } from "./moment-days";
 import { notify } from "./notify";
 import { currentSong, player } from "./player";
 import { queryClient } from "./queries";
@@ -31,11 +32,11 @@ export function useSongMoments(songId: string | undefined): Moment[] {
 const setCached = (update: (moments: Moment[]) => Moment[]) =>
   queryClient.setQueryData(momentsQuery().queryKey, (current: Moment[] | undefined) => update(current ?? []));
 
-async function post(song: Song, at: number, note: string): Promise<Moment> {
+async function post(song: Song, at: number, note: string, saved?: Pick<Moment, "created" | "zone">): Promise<Moment> {
   const response = await fetch("/api/moments", {
     method: "POST",
     headers: { ...HEADERS, "content-type": "application/json" },
-    body: JSON.stringify({ song, at, note }),
+    body: JSON.stringify({ song, at, note, created: saved?.created, zone: saved ? saved.zone : localZone() }),
   });
   if (!response.ok) throw new Error(`moment: ${response.status}`);
   const moment = (await response.json()) as Moment;
@@ -43,9 +44,12 @@ async function post(song: Song, at: number, note: string): Promise<Moment> {
   return moment;
 }
 
-export async function deleteMoment(id: number): Promise<void> {
+async function deleteMoment(id: number): Promise<void> {
   setCached((moments) => moments.filter((moment) => moment.id !== id));
-  await fetch(`/api/moments/${id}`, { method: "DELETE", headers: HEADERS });
+  const response = await fetch(`/api/moments/${id}`, { method: "DELETE", headers: HEADERS }).catch(() => null);
+  if (response?.ok || response?.status === 404) return;
+  void queryClient.invalidateQueries(momentsQuery());
+  throw new Error(`moment: ${response?.status ?? "offline"}`);
 }
 
 export async function setMomentNote(id: number, note: string): Promise<void> {
@@ -57,21 +61,45 @@ export async function setMomentNote(id: number, note: string): Promise<void> {
   });
 }
 
+// Restoring a moment gives it a new id: every undo step for it shares one handle, so they all act on the live one.
+const handles = new Map<number, { moment: Moment }>();
+
+function undoSteps(moment: Moment) {
+  const handle = handles.get(moment.id) ?? { moment };
+  handles.set(moment.id, handle);
+  return {
+    remove: async () => {
+      const { id } = handle.moment;
+      handle.moment = queryClient.getQueryData(momentsQuery().queryKey)?.find((cached) => cached.id === id) ?? handle.moment;
+      await deleteMoment(id);
+    },
+    restore: async () => {
+      const { song, at, note } = handle.moment;
+      handle.moment = await post(song as unknown as Song, at, note, handle.moment);
+      handles.set(handle.moment.id, handle);
+    },
+  };
+}
+
 export async function saveMoment(note = ""): Promise<void> {
   const song = currentSong(player.getState());
   if (!song) return;
   const at = player.getPosition();
   try {
-    let saved = await post(song, at, note);
-    done({
-      label: `saved a moment at ${clock(at)} in ${song.title}`,
-      undo: () => deleteMoment(saved.id),
-      redo: async () => {
-        saved = await post(song, at, saved.note);
-      },
-    });
+    const { remove, restore } = undoSteps(await post(song, at, note));
+    done({ label: `saved a moment at ${clock(at)} in ${song.title}`, undo: remove, redo: restore });
   } catch {
     notify({ kind: "error", message: "couldn't save the moment" });
+  }
+}
+
+export async function removeMoment(moment: Moment): Promise<void> {
+  const { remove, restore } = undoSteps(moment);
+  try {
+    await remove();
+    done({ label: `deleted the moment at ${clock(moment.at)} in ${moment.song.title}`, undo: restore, redo: remove });
+  } catch {
+    notify({ kind: "error", message: "couldn't delete the moment" });
   }
 }
 
@@ -131,7 +159,6 @@ export function playReel(moments: Moment[]): void {
     const playing = currentSong(player.getState());
     // A moment near the end: the song finished before its 30 s did.
     if (!playing) nextSnippet();
-    // You chose something else: the reel is over.
     else if (playing.id !== current.song.id) stopReel();
   });
   const timer = setInterval(() => {
