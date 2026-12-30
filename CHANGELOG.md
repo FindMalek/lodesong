@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.0](https://github.com/FindMalek/lodesong/compare/v2.5.0...v2.6.0) (2026-12-30)
+
+
+### Features
+
+* **moments:** diary by day ([#765](https://github.com/FindMalek/lodesong/issues/765)) ([d3e802a](https://github.com/FindMalek/lodesong/commit/d3e802ac9f9e45894239fce7dd3b790a77f92ca8))
+
 ## [2.5.0](https://github.com/FindMalek/lodesong/compare/v2.4.0...v2.5.0) (2026-12-28)
 
 
