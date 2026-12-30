@@ -37,3 +37,13 @@ test("moments: a database from before zones keeps its dates, and a redone save k
     [50, "Asia/Bangkok"],
   ]);
 });
+
+test("moments: a deleted moment's id is never given to the next one", () => {
+  const db = openLibraryDb(":memory:");
+  const song = { id: "s1" };
+  const first = addMoment(db, "a:me", { song, at: 1, note: "" }, 1000);
+  expect(addMoment(db, "a:me", { song, at: 2, note: "" }, 1000).id).not.toBe(first.id);
+  const newest = addMoment(db, "a:me", { song, at: 3, note: "" }, 2000);
+  deleteMoment(db, "a:me", newest.id);
+  expect(addMoment(db, "a:me", { song, at: 4, note: "" }, 2001).id).not.toBe(newest.id);
+});

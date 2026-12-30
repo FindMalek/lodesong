@@ -48,11 +48,15 @@ export function addMoment(
   now = Date.now(),
 ): Moment {
   const { song, at, note, created = now, zone = null } = moment;
+  // The save time as id: sqlite would hand a deleted moment's id to the next one, and undo would mix them up.
   const row = db
-    .query<Row, [string, string, string, number, string, number, string | null]>(
-      "insert into moments (account, song_id, song, at, note, created, zone) values (?, ?, ?, ?, ?, ?, ?) returning id, song, at, note, created, zone",
+    .query<Row, [number, string, string, string, number, string, number, string | null]>(
+      `insert into moments (id, account, song_id, song, at, note, created, zone)
+       values (max(?, (select coalesce(max(id), 0) + 1 from moments)), ?, ?, ?, ?, ?, ?, ?)
+       returning id, song, at, note, created, zone`,
     )
     .get(
+      now,
       account,
       song.id,
       JSON.stringify(song),

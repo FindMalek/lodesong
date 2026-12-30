@@ -8,7 +8,7 @@ export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function formatter(zone: string | null, options: Intl.DateTimeFormatOptions, locale: string): Intl.DateTimeFormat {
-  const key = JSON.stringify([zone, options, locale]);
+  const key = JSON.stringify([zone, new Date().getTimezoneOffset(), options, locale]);
   const known = formatters.get(key);
   if (known) return known;
   let made: Intl.DateTimeFormat;

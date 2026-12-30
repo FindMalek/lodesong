@@ -82,9 +82,10 @@ function MomentRow({ moment, dated = false }: { moment: Moment; dated?: boolean 
   );
 }
 
-/** Back-to-back moments of one song; `others` are the ones you saved on it at any other time. */
-function Sitting({ moments, others }: { moments: Moment[]; others: Moment[] }) {
+/** Back-to-back moments of one song; `all` is every one you saved on it. */
+function Sitting({ moments, all }: { moments: Moment[]; all: Moment[] }) {
   const [open, setOpen] = useState(false);
+  const others = all.length - moments.length;
   const song = (moments[0] as Moment).song as unknown as Song;
   return (
     <div className="flex gap-4">
@@ -101,7 +102,7 @@ function Sitting({ moments, others }: { moments: Moment[]; others: Moment[] }) {
             {song.title}
             {song.artist && <span className="text-muted-foreground"> · {song.artist}</span>}
           </h3>
-          {others.length > 0 && (
+          {others > 0 && (
             <Button
               variant="link"
               size="xs"
@@ -109,7 +110,7 @@ function Sitting({ moments, others }: { moments: Moment[]; others: Moment[] }) {
               aria-expanded={open}
               onClick={() => setOpen(!open)}
             >
-              {open ? "hide the others" : `${others.length} more ${others.length === 1 ? "moment" : "moments"}`}
+              {open ? "hide the others" : `${others} more ${others === 1 ? "moment" : "moments"}`}
             </Button>
           )}
         </div>
@@ -118,11 +119,13 @@ function Sitting({ moments, others }: { moments: Moment[]; others: Moment[] }) {
             <MomentRow key={moment.id} moment={moment} />
           ))}
         </ul>
-        {open && others.length > 0 && (
+        {open && others > 0 && (
           <ul aria-label={`other moments in ${song.title}`} className="mt-1 border-l pl-3">
-            {others.map((moment) => (
-              <MomentRow key={moment.id} moment={moment} dated />
-            ))}
+            {all
+              .filter((moment) => !moments.includes(moment))
+              .map((moment) => (
+                <MomentRow key={moment.id} moment={moment} dated />
+              ))}
           </ul>
         )}
       </div>
@@ -164,11 +167,7 @@ export function MomentsPage() {
         <Section key={day} title={momentDay(sittings[0]?.[0] as Moment)}>
           <div className="flex flex-col gap-3 pb-2">
             {sittings.map((moments) => (
-              <Sitting
-                key={moments[0]?.id}
-                moments={moments}
-                others={(bySong.get(moments[0]?.song.id as string) ?? []).filter((moment) => !moments.includes(moment))}
-              />
+              <Sitting key={moments[0]?.id} moments={moments} all={bySong.get(moments[0]?.song.id as string) ?? []} />
             ))}
           </div>
         </Section>

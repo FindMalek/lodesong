@@ -172,3 +172,22 @@ test("a deleted moment comes back even after you saved another one", async ({ pa
   await page.reload();
   await expect(note).toHaveText("old feeling");
 });
+
+test("a delete the server refuses keeps the moment and offers no undo", async ({ page, signedIn }) => {
+  await clearMoments(signedIn);
+  await page.evaluate(() =>
+    fetch("/api/moments", {
+      method: "POST",
+      headers: { "x-lodesong": "1", "content-type": "application/json" },
+      body: JSON.stringify({ song: { id: "so-1", title: "One" }, at: 60, note: "still here" }),
+    }),
+  );
+  await signedIn.goto("/moments");
+  await page.route("**/api/moments/*", (route) =>
+    route.request().method() === "DELETE" ? route.fulfill({ status: 503 }) : route.fallback(),
+  );
+  await page.getByRole("button", { name: /^delete the moment at / }).click();
+  await expect(page.getByText("couldn't delete the moment")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^note for the moment at / })).toHaveText("still here");
+  await expect(page.getByRole("button", { name: "undo", exact: true })).toHaveCount(0);
+});

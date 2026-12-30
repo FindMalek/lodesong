@@ -1,6 +1,15 @@
-import { expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Moment } from "@lodesong/shared/moments";
 import { momentDate, momentDay, momentDays, momentFull, momentTime } from "./moment-days";
+
+const zone = process.env.TZ;
+beforeAll(() => {
+  process.env.TZ = "UTC";
+});
+afterAll(() => {
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+});
 
 const moment = (id: number, song: string, created: string, zone: string | null = "UTC"): Moment => ({
   id,
@@ -30,7 +39,7 @@ test("a moment keeps the day and hour of the place it was saved in", () => {
   expect(momentDays([away])[0]?.day).toBe("2026-12-27");
   expect(momentTime(away)).toBe("01:12");
   expect(momentFull(away, now)).toBe("sunday 27 december 2026, 01:12 kathmandu time · 3 days ago");
-  expect(momentFull({ ...away, zone: Intl.DateTimeFormat().resolvedOptions().timeZone }, now)).not.toContain(" time");
+  expect(momentFull({ ...away, zone: "Africa/Abidjan" }, now)).not.toContain(" time");
 });
 
 test("days read today and yesterday, and the year only shows when it isn't this one", () => {
