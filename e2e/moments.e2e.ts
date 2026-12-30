@@ -145,3 +145,30 @@ test("undo and redo keep one moment and its latest note, whatever the order", as
   await page.reload();
   await expect(page.getByText(/^press b while a song plays/)).toBeVisible();
 });
+
+test("a deleted moment comes back even after you saved another one", async ({ page, signedIn }) => {
+  await page.addInitScript(fakeMediaClock);
+  await clearMoments(signedIn);
+  await signedIn.goto("/album/al-14");
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  await page.locator("body").press("5");
+  await page.locator("body").press("b");
+  await expect(page.getByText(/^saved a moment at /)).toBeVisible();
+  await page.locator("body").press("g");
+  await page.locator("body").press("m");
+  const note = page.getByRole("button", { name: /^note for the moment at / });
+  await note.click();
+  await page.keyboard.type("old feeling");
+  await page.keyboard.press("Enter");
+  await expect(note).toHaveText("old feeling");
+  await page.getByRole("button", { name: /^delete the moment at / }).click();
+  await expect(note).toHaveCount(0);
+  await page.locator("body").press("b");
+  await expect(note).toHaveText("add a note");
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(note).toHaveCount(0);
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(note).toHaveText("old feeling");
+  await page.reload();
+  await expect(note).toHaveText("old feeling");
+});

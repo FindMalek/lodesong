@@ -58,22 +58,24 @@ export async function setMomentNote(id: number, note: string): Promise<void> {
   });
 }
 
-// Restoring a moment gives it a new id: every undo step for it shares one handle, so they all act on the live one.
+// Ids change on restore and are reused after a delete; `created` stays, so it is what ties undo steps to one moment.
 const handles = new Map<number, { moment: Moment }>();
 
 function undoSteps(moment: Moment) {
-  const handle = handles.get(moment.id) ?? { moment };
-  handles.set(moment.id, handle);
+  const handle = handles.get(moment.created) ?? { moment };
+  handles.set(moment.created, handle);
   return {
     remove: async () => {
-      const { id } = handle.moment;
-      handle.moment = queryClient.getQueryData(momentsQuery().queryKey)?.find((cached) => cached.id === id) ?? handle.moment;
+      const { id, created } = handle.moment;
+      const cached = queryClient.getQueryData(momentsQuery().queryKey);
+      const live = cached?.find((other) => other.id === id && other.created === created);
+      if (cached && !live) return;
+      handle.moment = live ?? handle.moment;
       await deleteMoment(id);
     },
     restore: async () => {
       const { song, at, note } = handle.moment;
       handle.moment = await post(song as unknown as Song, at, note, handle.moment);
-      handles.set(handle.moment.id, handle);
     },
   };
 }
