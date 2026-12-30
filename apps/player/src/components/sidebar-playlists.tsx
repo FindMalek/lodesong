@@ -1,3 +1,4 @@
+import { isOurs, isPending } from "@lodesong/shared/made-mixes";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@lodesong/ui/components/collapsible";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRightIcon, EllipsisIcon, FolderIcon, ListMusicIcon } from "lucide-react";
@@ -17,6 +18,9 @@ import { Equalizer } from "./equalizer";
 import { Link } from "./link";
 
 const PointMenu = lazy(() => import("./item-menu").then((module) => ({ default: module.PointMenu })));
+
+/** Mixes lodesong made live on home; one you rename is yours and shows here. */
+const isYours = (playlist: Playlist) => !isOurs(playlist) && !isPending(playlist);
 
 const playlistPrefix = (key: string) => key.replace(/^\//, "").split("/").join(" / ");
 
@@ -91,7 +95,7 @@ function SubTree({ node, chain, path, dropId, dropFolder, setDropFolder, open, t
           </SidebarMenuSubItem>
         );
       })}
-      {node.playlists.map((playlist) => {
+      {node.playlists.filter(isYours).map((playlist) => {
         const href = `/playlist/${playlist.id}`;
         return (
           <SidebarMenuSubItem
@@ -130,7 +134,7 @@ export function SidebarPlaylists({ path, dropFolder, setDropFolder }: PlaylistsP
   const [menu, setMenu] = useState<{ target: { kind: "playlist"; playlist: Playlist }; x: number; y: number } | null>(null);
   const { data } = useQuery(queries.playlists());
   const tree = usePlaylistTree();
-  const playlists = [...(data ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+  const playlists = (data ?? []).filter(isYours).sort((a, b) => a.name.localeCompare(b.name));
 
   return (
     <>
@@ -141,7 +145,7 @@ export function SidebarPlaylists({ path, dropFolder, setDropFolder }: PlaylistsP
       )}
       <SidebarMenu>
         <SidebarMenuItem>
-          {playlists.length > 0 && !settled ? null : playlists.length === 0 ? (
+          {!settled ? null : playlists.length === 0 && tree.folders.length === 0 ? (
             <span className="flex h-7 items-center gap-2 px-2 text-faint text-xs">
               <ListMusicIcon /> none yet · save your queue as one
             </span>
