@@ -64,6 +64,10 @@ test("songs you play become daily mixes on home, saved as navidrome playlists to
 
   // The card opens the mix as a playlist; the play button on it plays.
   await page.reload();
+  const sidebar = page.getByRole("navigation", { name: "sidebar" });
+  await expect(mixes.getByRole("link", { name: "daily mix 1" })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Favorites", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: /^(daily mix|daylist|discover weekly)/ })).toHaveCount(0);
   await mixes.getByRole("link", { name: "daily mix 1" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("daily mix 1");
   await page.goBack();
@@ -120,4 +124,27 @@ test("daily mixes come back within two seconds on a cold cache", async ({ page, 
   expect(JSON.stringify(result)).toContain("daily-1");
   await signedIn.goto("/");
   await expect(page.getByRole("list", { name: "made for you" }).getByRole("button", { name: "play daily mix 1" })).toBeAttached();
+});
+
+test("with only mixes and no playlists of your own, the sidebar still shows your folders", async ({ browser, context, signedIn }) => {
+  await signedIn.goto("/");
+  const fresh = await browser.newContext({
+    baseURL: test.info().project.use.baseURL,
+    storageState: await context.storageState(),
+    serviceWorkers: "block",
+  });
+  const page = await fresh.newPage();
+  await page.addInitScript(() => localStorage.setItem("keep-player:onboarded", "test"));
+  const mix = { id: "mix-1", name: "daily mix 1", comment: "by some artists · daily mix 1 by lodesong", songCount: 1, duration: 60 };
+  await page.route("**/rest/getPlaylists*", (route) =>
+    route.fulfill({ json: { "subsonic-response": { status: "ok", version: "1.16.1", playlists: { playlist: [mix] } } } }),
+  );
+  await page.route("**/api/folders", (route) =>
+    route.fulfill({ json: { folders: [{ id: "f1", parentId: null, name: "Chill", coverVersion: null }], items: [] } }),
+  );
+  await page.goto("/");
+  const sidebar = page.getByRole("navigation", { name: "sidebar" });
+  await expect(sidebar.getByRole("button", { name: "Chill", exact: true })).toBeVisible();
+  await expect(sidebar.getByText("daily mix 1")).toHaveCount(0);
+  await fresh.close();
 });

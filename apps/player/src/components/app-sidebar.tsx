@@ -118,13 +118,13 @@ export function AppSidebar({ path }: { path: string }) {
           </SidebarGroup>
         </SidebarContent>
 
-        <SidebarFooter className="border-t">
-          {elsewhere[0] && (
-            <Suspense>
+        {elsewhere[0] && (
+          <Suspense>
+            <SidebarFooter className="border-t">
               <ElsewhereBadge playing={elsewhere[0]} />
-            </Suspense>
-          )}
-        </SidebarFooter>
+            </SidebarFooter>
+          </Suspense>
+        )}
         <Suspense>
           <SidebarResizer />
         </Suspense>
