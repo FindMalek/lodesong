@@ -11,8 +11,10 @@ export function createMomentTables(db: Database): void {
     song text not null,
     at real not null,
     note text not null default '',
-    created integer not null
+    created integer not null,
+    zone text
   )`);
+  if (!db.query("select 1 from pragma_table_info('moments') where name = 'zone'").get()) db.run("alter table moments add column zone text");
   db.run("create index if not exists moments_by_account on moments (account, song_id)");
 }
 
@@ -22,28 +24,43 @@ interface Row {
   at: number;
   note: string;
   created: number;
+  zone: string | null;
 }
 
-const toMoment = (row: Row): Moment => ({ id: row.id, song: JSON.parse(row.song), at: row.at, note: row.note, created: row.created });
+const toMoment = (row: Row): Moment => ({ ...row, song: JSON.parse(row.song) });
 
 export function listMoments(db: Database, account: string, songId?: string): Moment[] {
   return songId
     ? db
-        .query<Row, [string, string]>("select id, song, at, note, created from moments where account = ? and song_id = ? order by at")
+        .query<Row, [string, string]>("select id, song, at, note, created, zone from moments where account = ? and song_id = ? order by at")
         .all(account, songId)
         .map(toMoment)
     : db
-        .query<Row, [string]>("select id, song, at, note, created from moments where account = ? order by created desc limit 1000")
+        .query<Row, [string]>("select id, song, at, note, created, zone from moments where account = ? order by created desc, id desc")
         .all(account)
         .map(toMoment);
 }
 
-export function addMoment(db: Database, account: string, song: Moment["song"], at: number, note: string, now = Date.now()): Moment {
+export function addMoment(
+  db: Database,
+  account: string,
+  moment: Pick<Moment, "song" | "at" | "note"> & { created?: number; zone?: string | null },
+  now = Date.now(),
+): Moment {
+  const { song, at, note, created = now, zone = null } = moment;
   const row = db
-    .query<Row, [string, string, string, number, string, number]>(
-      "insert into moments (account, song_id, song, at, note, created) values (?, ?, ?, ?, ?, ?) returning id, song, at, note, created",
+    .query<Row, [string, string, string, number, string, number, string | null]>(
+      "insert into moments (account, song_id, song, at, note, created, zone) values (?, ?, ?, ?, ?, ?, ?) returning id, song, at, note, created, zone",
     )
-    .get(account, song.id, JSON.stringify(song), Math.max(0, Math.round(at * 10) / 10), note.slice(0, 200), now) as Row;
+    .get(
+      account,
+      song.id,
+      JSON.stringify(song),
+      Math.max(0, Math.round(at * 10) / 10),
+      note.slice(0, 200),
+      Math.min(created, now),
+      zone,
+    ) as Row;
   return toMoment(row);
 }
 

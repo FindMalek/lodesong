@@ -79,8 +79,69 @@ test("the highlight reel plays each moment in turn", async ({ page, signedIn }) 
   await page.goto("/moments");
   await page.getByRole("button", { name: "play the highlight reel" }).click();
   const bar = page.getByRole("contentinfo");
-  // Newest song first; 30 s later the next moment starts.
-  await expect(bar.getByRole("link", { name: titles[1] as string, exact: true })).toBeVisible();
-  await page.locator("body").press("Shift+ArrowRight");
+  // The order you saved them in; 30 s later the next moment starts.
   await expect(bar.getByRole("link", { name: titles[0] as string, exact: true })).toBeVisible();
+  await page.locator("body").press("Shift+ArrowRight");
+  await expect(bar.getByRole("link", { name: titles[1] as string, exact: true })).toBeVisible();
+});
+
+test("an old moment stays on its own day when you save the same song again", async ({ page, signedIn }) => {
+  await clearMoments(signedIn);
+  await page.evaluate(async () => {
+    const save = (note: string, created: number) =>
+      fetch("/api/moments", {
+        method: "POST",
+        headers: { "x-lodesong": "1", "content-type": "application/json" },
+        body: JSON.stringify({ song: { id: "so-1", title: "One" }, at: 60, note, created }),
+      });
+    await save("how it felt then", Date.now() - 3 * 86_400_000);
+    await save("how it feels now", Date.now());
+  });
+  await signedIn.goto("/moments");
+  const days = page.locator("section").filter({ has: page.getByRole("button", { name: /^play One from 1:00/ }) });
+  await expect(days).toHaveCount(2);
+  await expect(days.nth(0).getByRole("heading", { level: 2 })).toHaveText("today");
+  await expect(days.nth(0)).toContainText("how it feels now");
+  await expect(days.nth(0)).not.toContainText("how it felt then");
+  await expect(days.nth(1)).toContainText("how it felt then");
+  await days.nth(0).getByRole("button", { name: "1 more moment" }).click();
+  await expect(days.nth(0).getByRole("list", { name: "other moments in One" })).toContainText("how it felt then");
+
+  const old = days.nth(1);
+  const heading = (await old.getByRole("heading", { level: 2 }).textContent()) as string;
+  await old.getByRole("button", { name: /^delete the moment at 1:00/ }).click();
+  await expect(days).toHaveCount(1);
+  await page.getByRole("button", { name: "undo", exact: true }).click();
+  await expect(days).toHaveCount(2);
+  await expect(old.getByRole("heading", { level: 2 })).toHaveText(heading);
+  await expect(old).toContainText("how it felt then");
+});
+
+test("undo and redo keep one moment and its latest note, whatever the order", async ({ page, signedIn }) => {
+  await page.addInitScript(fakeMediaClock);
+  await clearMoments(signedIn);
+  await signedIn.goto("/album/al-14");
+  await page.getByRole("button", { name: "play", exact: true }).first().click();
+  await page.locator("body").press("5");
+  await page.locator("body").press("b");
+  await expect(page.getByText(/^saved a moment at /)).toBeVisible();
+  await page.locator("body").press("g");
+  await page.locator("body").press("m");
+  const note = page.getByRole("button", { name: /^note for the moment at / });
+  await expect(note).toHaveCount(1);
+  await page.getByRole("button", { name: /^delete the moment at / }).click();
+  await expect(note).toHaveCount(0);
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(note).toHaveCount(1);
+  await note.click();
+  await page.keyboard.type("written after");
+  await page.keyboard.press("Enter");
+  await page.locator("body").press("ControlOrMeta+Shift+z");
+  await expect(note).toHaveCount(0);
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(note).toHaveText("written after");
+  await page.locator("body").press("ControlOrMeta+z");
+  await expect(note).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText(/^press b while a song plays/)).toBeVisible();
 });

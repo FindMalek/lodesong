@@ -254,7 +254,7 @@ export function createRpc({
     },
     moments: {
       list: signedIn.moments.list.handler(({ context, input }) => ({ moments: listMoments(library, context.account, input.song) })),
-      add: signedIn.moments.add.handler(({ context, input }) => addMoment(library, context.account, input.song, input.at, input.note)),
+      add: signedIn.moments.add.handler(({ context, input }) => addMoment(library, context.account, input)),
       update: signedIn.moments.update.handler(({ context, input }) => {
         if (!updateMoment(library, context.account, input.id, input.note)) throw new ORPCError("NOT_FOUND");
         return OK;

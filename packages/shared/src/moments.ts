@@ -9,4 +9,6 @@ export interface Moment {
   at: number;
   note: string;
   created: number;
+  /** Where you were when you saved it (IANA name), null for moments older than this field. */
+  zone: string | null;
 }
